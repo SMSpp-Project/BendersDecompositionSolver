@@ -1644,7 +1644,7 @@ int BendersDecompositionSolver::solve_MILP_master( void )
  const Index nx = v_x.size();
  const Index K = v_BF.size();
  /* How much a cut has to be violated to be worth adding (dblCutTol),
-  * relative to the value of the function it cuts: an absolute threshold
+  * relative to the value of the cut at the incumbent: an absolute threshold
   * would be below the noise of the master on an instance whose values are
   * large, and the loop would keep separating cuts that say nothing. It is
   * also what the gap of the loop can be closed to, and a master Solver

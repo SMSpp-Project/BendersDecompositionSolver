@@ -199,7 +199,7 @@ namespace SMSpp_di_unipi_it
  *   decomposition of the COAP15 reference over the integer x [see
  *   BundleSolver::compute_integer()];
  *
- * - MILP regime (the x are integer): the master is a MILP with one epigraph
+ * - MILP regime: the master is a MILP with one epigraph
  *   Variable per subproblem (multi-cut) or a single aggregated one
  *   (single-cut), and the Benders cuts are added as dynamic Constraint; the
  *   master is solved by a MILPSolver, with BendersDecompositionSolver
@@ -212,8 +212,8 @@ namespace SMSpp_di_unipi_it
  *   it is the cutting-plane method of Kelley, stabilized by the trust
  *   region if dblTRRadius is positive.
  *   A cut is violated when its value at the incumbent is above the epigraph
- *   Variable by more than dblCutTol (relative); that value is the
- *   value of the function when the subproblem is solved exactly, while a
+ *   Variable by more than dblCutTol times max( 1 , | that value | ); it is
+ *   the value of the function when the subproblem is solved exactly, while a
  *   Solver that is not, e.g., a Lagrangian dual, gives a
  *   value above the cut, and the loop stops with the master value as lower
  *   bound and the values at the incumbent as upper one, returning
@@ -251,7 +251,7 @@ namespace SMSpp_di_unipi_it
  * In both regimes the BendersBFunction objects are the same; only the master
  * assembly and the loop driver differ. The "inner" solver of the master is
  * created via the Solver factory and configured via Configuration, so that
- * "how the master is solved" is not hard-wired (see str_BDSlv_MSName).
+ * "how the master is solved" is not hard-wired (see str_Mstr_BSCfg).
  *
  * Where the master is assembled differs, too, because the two regimes need
  * to add different things to (B), and adding something to a Block, which is
@@ -276,7 +276,7 @@ namespace SMSpp_di_unipi_it
  *   from the values the x have, which therefore have to satisfy the
  *   Constraint X of (B).
  *
- * In neither regime are the subproblems removed from (B): they now live
+ * In neither regime are the subproblems removed from (B): they live
  * inside the BendersBFunction, and are declared *excluded* to the master
  * Solver [see Solver::set_excluded_blocks()], which is what "the master does
  * not see them" means without (B) having to be mutilated to say it.
@@ -333,7 +333,7 @@ class BendersDecompositionSolver : public CDASolver
  /// regime used to solve the master problem (O')
  enum master_regime_type {
   eConvexMaster = 0 ,  ///< convex master, solved by a bundle-type CDASolver
-  eMILPMaster   = 1    ///< MILP master, solved with lazy Benders cuts
+  eMILPMaster   = 1    ///< MILP master, Benders cuts as dynamic Constraint
   };
 
  /// how the Benders cuts are aggregated in the master
@@ -711,10 +711,10 @@ class BendersDecompositionSolver : public CDASolver
 /*--------------------------------------------------------------------------*/
 /** @name Handling parameters
  *
- * All the parameters of the master Solver are exposed as native parameters of
- * BendersDecompositionSolver, the indices being shifted past the
- * BendersDecompositionSolver-specific ones; the *_par_ms() helpers translate
- * between the two index spaces.
+ * The parameters of the master Solver are not parameters of
+ * BendersDecompositionSolver: they are set by the BlockSolverConfig of the
+ * master [see str_Mstr_BSCfg], and the get_num_*_par() count only the
+ * BendersDecompositionSolver-specific ones.
  *  @{ */
 
  /// public enum of the int parameters of BendersDecompositionSolver
@@ -776,7 +776,7 @@ class BendersDecompositionSolver : public CDASolver
 
   dblCutTol ,
   ///< how much a cut of the MILP regime has to be violated at the incumbent
-  ///< to be added, relative to max( 1 , | value | ) of the function it cuts
+  ///< to be added, relative to max( 1 , | value | ) of the cut there
 
   dblSubLB ,
   ///< global lower bound on the value function of each subproblem, given to
@@ -817,13 +817,14 @@ class BendersDecompositionSolver : public CDASolver
  /// public enum of the string parameters specific to this Solver
  enum str_par_type_BDSlv {
   str_BDSlv_MSName = strLastParCDAS ,
-  ///< classname of the master Solver ("BundleSolver", a "*MILPSolver", ...)
+  ///< unused: the master Solver is the first one of str_Mstr_BSCfg
 
   str_Bsub_BSCfg ,
   ///< filename of the default BlockSolverConfig for the subproblems
 
   str_Mstr_BSCfg ,
-  ///< filename of the BlockSolverConfig for the master Block
+  ///< filename of the BlockSolverConfig for the master Block, mandatory: its
+  ///< first Solver, a CDASolver, is the master Solver
 
   strRecoveryBSC ,
   ///< filename of the BlockSolverConfig of the recovery of a feasible

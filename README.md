@@ -45,7 +45,10 @@ parameter:
 
 - a MILP regime, in which the master is a MILP with epigraph `Variable` and the
   Benders cuts are added as dynamic `Constraint`, the solver driving the outer
-  cut loop until no violated cut remains.
+  cut loop until no violated cut remains; a parameter can stabilize it by a
+  trust region, a box around a center that moves to the incumbent of each
+  serious step, taken away when no cut is violated at an incumbent that is
+  not a serious step or does not touch the box.
 
 Which of the cuts a degenerate subproblem offers is taken is a parameter as
 well: a subproblem is very often dual degenerate, so its optimal duals are a
@@ -67,7 +70,9 @@ there the costs of the slacks are that normalization: the cut is then the one
 a bounded separation problem selects rather than whichever ray the `Solver`
 happened to return. The costs are either all one or, for each row, the
 inverse of its norm, which makes the cut independent of how the rows are
-scaled.
+scaled; or there is one slack for all the rows, entering each of them with the
+sum of its row in the mapping, which gives the static cut of Brandenberg and
+Stursberg.
 
 Feasibility and optimality can also be separated *together*, by one
 cut-generating problem rather than by two mechanisms: the epigraph inequality
@@ -79,7 +84,9 @@ and an optimality one where it is positive. This is the unified cut of
 Cornuejols and Lemarechal, of Fischetti, Salvagnin and Zanette and of
 Brandenberg and Stursberg, and what decides how it divides itself between the
 two roles is the ratio between the cost of the slack of the epigraph
-inequality and those of the coupling ones.
+inequality and those of the coupling ones. The deepest cut needs no costs: it
+bounds the coefficients of the cut rather than the multipliers, and selects
+the cut that is farthest, in the 1-norm, from the point of the master.
 
 Projecting the second-stage `Variable` out is not done on a copy: the
 complicating `Variable` are taken out of the `Constraint` of the subproblems,
