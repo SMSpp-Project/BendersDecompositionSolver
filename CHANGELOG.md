@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- in the MILP regime with the Objective of (B) of weight other than 1, the
+  upper bound of the log and the serious step of the trust region add the
+  excess of the value functions over their epigraph Variable as it is, in
+  the scale of the problem as the values of the master, instead of dividing
+  it by the weight
+
 - a subproblem stopped by its limits of time or iterations, which may have
   no upper bound to write its cut with, gives no cut in that round and makes
   it `kLowPrecision`, so that the loop goes on with the cuts of the others,

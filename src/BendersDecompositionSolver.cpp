@@ -2187,10 +2187,13 @@ int BendersDecompositionSolver::solve_MILP_master( void )
  bool tr_on = false;
  double tr_delta = f_tr_radius;
 
+ // the excess of the value functions over their epigraph Variable is in
+ // the scale of the problem, as mval and inc_value are, the master being the
+ // problem times the weight of (B) [see build_MILP_master()]
+
  auto log_round = [ & ]( Index added , bool feasible , double excess ) {
   if( feasible )
-   best_ub = std::min( best_ub , inc_value + std::max( excess , 0.0 ) /
-                       f_Block->get_objective_weight() );
+   best_ub = std::min( best_ub , inc_value + std::max( excess , 0.0 ) );
   if( ! f_log )
    return;
   const auto prec = f_log->precision();
@@ -2287,8 +2290,7 @@ int BendersDecompositionSolver::solve_MILP_master( void )
 
   bool serious = false;
   if( feasible ) {
-   const double fx = inc_value + std::max( excess , 0.0 ) /
-                     f_Block->get_objective_weight();
+   const double fx = inc_value + std::max( excess , 0.0 );
    serious = ( tr_fc == Inf< double >() ) ||
              ( fx <= tr_fc - tr_m * ( tr_fc - mval ) );
    if( serious ) {
@@ -2362,7 +2364,7 @@ int BendersDecompositionSolver::solve_MILP_master( void )
   auto ob = dynamic_cast< RealObjective * >( f_Block->get_objective() );
   if( cfeas && ob ) {
    ob->compute();
-   tr_fc = ob->value() + fc / f_Block->get_objective_weight();
+   tr_fc = ob->value() + fc;
    }
   }
 
