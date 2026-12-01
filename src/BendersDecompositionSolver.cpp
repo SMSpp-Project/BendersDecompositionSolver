@@ -349,6 +349,8 @@ void BendersDecompositionSolver::dismantle( void )
  x_index.clear();
  f_master = nullptr;
  f_Block_father = nullptr;
+ v_watch.clear();  // after the BendersBFunction they watched
+ f_sub_changed = false;
  f_reformulated = false;
  f_solved = false;
 
@@ -367,9 +369,23 @@ int BendersDecompositionSolver::compute( bool changedvars )
   * ComputeConfig before it registers the Solver, while a parameter that
   * shapes the reformulation and is changed afterwards does not redo it.
   * Asking for it here does nothing when it is done, and complains when
-  * there is no Block. */
+  * there is no Block. A subproblem that has changed since it was done
+  * leaves behind the cuts of the MILP regime and the replicas of the phase
+  * one, and then it is done again [see block_handling_type]. */
+
+ if( f_reformulated && f_sub_changed &&
+     ( ( f_regime == eMILPMaster ) || ( ! v_BF1.empty() ) ) )
+  dismantle();
 
  reformulate();
+
+ // the changes this Solver makes to the subproblems are none of the above
+ struct Computing
+ {
+  bool & f;
+  explicit Computing( bool & flag ) : f( flag ) { f = true; }
+  ~Computing() { f = false; }
+  } computing( f_computing );
 
  acquire_master_solver();
 
@@ -1080,6 +1096,19 @@ void BendersDecompositionSolver::reformulate( void )
  else
   build_MILP_master();
 
+ /* Each value function is watched from now on, in between its Observer, if
+  * any, and itself: a change of its subproblem out of compute() makes the
+  * next one do the reformulation again [see block_handling_type]. */
+
+ v_watch.clear();
+ v_watch.reserve( v_BF.size() );
+ for( auto bf : v_BF ) {
+  v_watch.push_back(
+    std::make_unique< SubproblemWatch >( this , bf->get_Observer() ) );
+  bf->register_Observer( v_watch.back().get() );
+  }
+
+ f_sub_changed = false;
  f_reformulated = true;
 
  }  // end( BendersDecompositionSolver::reformulate )

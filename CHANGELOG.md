@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- with the reformulation kept (`int_BDSlv_Restore` 0), a subproblem that
+  changes in between two calls to `compute()` makes the next one do the
+  reformulation again, in the MILP regime and in the convex one with a
+  phase one: the cuts of the master and the replicas of the phase one were
+  kept, and they were those of the subproblem as it had been, so that the
+  master stopped on a wrong value or found no feasibility cut
+
 - in the MILP regime with the Objective of (B) of weight other than 1, the
   upper bound of the log and the serious step of the trust region add the
   excess of the value functions over their epigraph Variable as it is, in

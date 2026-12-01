@@ -102,6 +102,8 @@
 
 #include <map>
 
+#include <memory>
+
 #include <unordered_set>
 
 /*--------------------------------------------------------------------------*/
@@ -608,7 +610,19 @@ class BendersDecompositionSolver : public CDASolver
   * Solver is not inside compute(), hence that other Solver can be attached to
   * it and cross-checked against this one. The solution is written into the
   * Variable of (B) at the end of compute(), before the master and the
-  * subproblems go, so that has_var_solution() still answers for it. */
+  * subproblems go, so that has_var_solution() still answers for it.
+  *
+  * With eKeepReformulation a subproblem that changes in between two calls to
+  * compute() (its Objective, its Constraint, its Variable) leaves behind
+  * what was built on it: the cuts of the MILP regime, which are constants
+  * of the master and no longer bound its value function, and the replica
+  * the phase one is solved on [see feasibility_cut_type], which is the
+  * subproblem as it was. compute() then does the reformulation again, as
+  * eRestoreBlock does at each call, in the MILP regime and in the convex one
+  * with a phase one; in the convex one without it the master Solver is told
+  * of the change by the value function itself, and keeps what it has. A
+  * change of (B) out of the subproblems reaches the master Solver as it
+  * is. */
 
  enum block_handling_type {
   eKeepReformulation = 0 ,  ///< the reformulation stays until the Solver goes
@@ -1084,6 +1098,64 @@ class BendersDecompositionSolver : public CDASolver
 
  /// one BendersBFunction v^k( x ) per sub-Block of (B)
  std::vector< BendersBFunction * > v_BF;
+
+ /// what tells this Solver that a subproblem has changed
+ /** Stands between a BendersBFunction and its Observer, if it has one, to
+  * which it passes on whatever it is given, and records that the value
+  * function has changed when this happens out of compute() [see
+  * block_handling_type]. */
+
+ class SubproblemWatch : public Observer
+ {
+  public:
+  SubproblemWatch( BendersDecompositionSolver * solver , Observer * next )
+      : f_solver( solver ) , f_next( next ) { }
+
+  [[nodiscard]] Block * get_Block( void ) const override {
+   return( f_next ? f_next->get_Block() : nullptr );
+   }
+
+  // a change is to be known of even when nobody else wants to
+  [[nodiscard]] bool anyone_there( void ) const override { return( true ); }
+
+  void add_Modification( sp_Mod mod , ChnlName chnl = 0 ) override {
+   if( ! f_solver->f_computing )
+    f_solver->f_sub_changed = true;
+   if( f_next && f_next->anyone_there() )
+    f_next->add_Modification( mod , chnl );
+   }
+
+  ChnlName open_channel( ChnlName chnl = 0 ,
+			 GroupModification * gmpmod = nullptr ) override {
+   if( f_next )
+    return( f_next->open_channel( chnl , gmpmod ) );
+   delete gmpmod;
+   return( 0 );
+   }
+
+  void close_channel( ChnlName chnl , bool force = false ) override {
+   if( f_next )
+    f_next->close_channel( chnl , force );
+   }
+
+  void set_default_channel( ChnlName chnl = 0 ) override {
+   if( f_next )
+    f_next->set_default_channel( chnl );
+   }
+
+  private:
+  BendersDecompositionSolver * f_solver;
+  Observer * f_next;
+  };
+
+ /// the SubproblemWatch of each BendersBFunction in v_BF
+ std::vector< std::unique_ptr< SubproblemWatch > > v_watch;
+
+ /// true if a subproblem has changed since the reformulation was done
+ bool f_sub_changed = false;
+
+ /// true while compute() runs, whose own changes are not a change
+ bool f_computing = false;
 
  /// the sub-Block carrying the value functions in the convex master
  std::vector< AbstractBlock * > v_wrap;
