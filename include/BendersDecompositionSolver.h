@@ -44,10 +44,13 @@
  *  N. Papadakos "Practical Enhancements to the Magnanti-Wong Method"
  *  Operations Research Letters 36(4), 444 - 449, 2008
  *
- * the combinatorial cuts are those of
+ * the no-good cut on all the binary complicating Variable is the weakest
+ * form of the combinatorial Benders cuts of
  *
  *  G. Codato, M. Fischetti "Combinatorial Benders' Cuts for Mixed-Integer
  *  Linear Programming" Operations Research 54(4), 756 - 766, 2006
+ *
+ * which restrict it to the Variable of a minimal infeasible subsystem
  *
  * and the reason why a feasibility cut is normalized, i.e., that which of the
  * many cuts a given infeasibility offers is selected is a matter of the
@@ -359,10 +362,12 @@ class BendersDecompositionSolver : public CDASolver
   *   the dual, which is the classical feasibility cut and the tightest of the
   *   three, but has to be produced by the subproblem Solver;
   *
-  * - a combinatorial, or no-good, cut, which merely forbids the current
-  *   assignment: it asks nothing of the subproblem Solver, but it is only
-  *   available when the complicating Variable are all binary, and it is much
-  *   weaker, cutting away one point at a time [Codato and Fischetti];
+  * - a no-good cut on all the binary complicating Variable, which merely
+  *   forbids the current assignment: it asks nothing of the subproblem
+  *   Solver, but it is only available when the complicating Variable are all
+  *   binary, and it is much weaker, cutting away one point at a time; it is
+  *   the weakest form of the combinatorial Benders cuts of Codato and
+  *   Fischetti, which restrict it to a minimal infeasible subsystem;
   *
   * - the cut of a *phase one*, i.e., of the problem that minimizes the total
   *   violation of the coupling Constraint by giving each of them a slack of
