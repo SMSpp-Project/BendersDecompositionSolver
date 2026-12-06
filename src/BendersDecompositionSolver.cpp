@@ -30,6 +30,8 @@
 
 #include "LinearFunction.h"
 
+#include "OneVarConstraint.h"
+
 #include "SMSTypedefs.h"
 
 #include <algorithm>
@@ -518,8 +520,9 @@ void BendersDecompositionSolver::get_var_solution( Configuration * solc )
 
 bool BendersDecompositionSolver::has_dual_solution( void )
 {
- return( ( f_regime == eConvexMaster ) && f_master_solver &&
-         f_master_solver->has_dual_solution() );
+ // in both regimes, that of the Solver of the master, which in the MILP one
+ // has it only if the master is continuous
+ return( f_master_solver && f_master_solver->has_dual_solution() );
 
  }  // end( BendersDecompositionSolver::has_dual_solution )
 
@@ -532,6 +535,22 @@ void BendersDecompositionSolver::get_dual_solution( Configuration * solc )
                            "no dual solution is available" ) );
 
  f_master_solver->get_dual_solution( solc );
+
+ /* The MILP master is the problem times the weight of (B) [see
+  * build_MILP_master()], and so are the duals of its rows: those of the
+  * rows of (B) are given back in the scale of the value of (B), which is
+  * the one of get_lb() and get_ub(), so that the linearization they give to
+  * a Solver above, value and slope, is in a single scale. */
+
+ const double wB = f_Block->get_objective_weight();
+ if( ( f_regime == eMILPMaster ) && ( wB != 1 ) ) {
+  auto unweigh = [ wB ]( RowConstraint & c ) {
+   c.set_dual( c.get_dual() / wB );
+   };
+  f_Block->for_each_constraint_group( [ & ]( const BaseGroup & group ) {
+    for_each_as_any_of< FRowConstraint , BoxConstraint >( group ,
+							  unweigh ); } );
+  }
 
  }  // end( BendersDecompositionSolver::get_dual_solution )
 

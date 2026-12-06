@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- in the MILP regime a dual solution is given when the master is
+  continuous, its duals of the rows of (B) divided by the weight of the
+  Objective of (B), as the bounds are, so that a
+  `BendersDecompositionSolver` whose subproblem is solved by another one,
+  as in the nested Benders form of a `MultiStageStochasticBlock`, gets its
+  cut in the right scale; it needs the reformulation kept
+  (`int_BDSlv_Restore` 0)
+
+
 - `intMaxThread` follows the convention of `ThinComputeInterface`: 1, the
   default, and k > 1 are as before, and 0 evaluates the subproblems on one
   thread per core, where it was sequential
