@@ -902,7 +902,8 @@ class BendersDecompositionSolver : public CDASolver
   * of ThinComputeInterface: the number of threads evaluating the
   * subproblems of a round in the MILP regime, and solving them at the design
   * in the recovery of both regimes [see strRecoveryBSC], 1 (default) doing
-  * it one after the other. */
+  * it one after the other and 0 with one thread per core [see
+  * ThinComputeInterface::max_thread()]. */
 
  void set_par( idx_type par , int value ) override;
 

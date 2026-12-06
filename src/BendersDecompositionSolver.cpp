@@ -1082,7 +1082,8 @@ void BendersDecompositionSolver::reformulate( void )
 
   std::vector< std::vector< std::pair< Block * , Solver * > > >
    attached( subs.size() );
-  parallel_for( subs.size() , f_max_thread , [ & ]( std::size_t k ) {
+  parallel_for( subs.size() , max_thread( f_max_thread ) ,
+                [ & ]( std::size_t k ) {
                  apply_BSCfg( subs[ k ] , *cfgs[ k ] , attached[ k ] ); } );
 
   for( auto & a : attached )
@@ -2102,7 +2103,7 @@ int BendersDecompositionSolver::solve_MILP_master( void )
  std::vector< Evaluation > v_eval( K );
 
  auto evaluate_all = [ & ]( void ) {
-  parallel_for( K , f_max_thread , [ & ]( std::size_t k ) {
+  parallel_for( K , max_thread( f_max_thread ) , [ & ]( std::size_t k ) {
                  auto & e = v_eval[ k ];
                  e.g.assign( nx , 0 );
                  e.status = get_cut( k , e.g , e.alpha , e.diagonal ,
@@ -2651,7 +2652,7 @@ int BendersDecompositionSolver::recover_upper_bound( void )
  std::vector< double > v_val( K , 0 );
  std::atomic< bool > failed( false );
 
- parallel_for( K , f_max_thread , [ & ]( std::size_t k ) {
+ parallel_for( K , max_thread( f_max_thread ) , [ & ]( std::size_t k ) {
   if( failed )
    return;
   auto bf = v_BF[ k ];
