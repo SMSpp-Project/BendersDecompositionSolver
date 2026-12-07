@@ -685,6 +685,21 @@ class BendersDecompositionSolver : public CDASolver
  /// write the optimal x (and the recovered y^k) back into (B)
  void get_var_solution( Configuration * solc = nullptr ) override;
 
+ /// whether the Solver of the master has a dual solution
+ /** In the convex regime the dual solution is that of the bundle-type
+  * Solver of the master. In the MILP regime it is that of the :MILPSolver
+  * of the master when the master is continuous, i.e., the duals of its
+  * rows, those of (B) comprised, at the last master: with all the cuts the
+  * master is a lower approximation of the value of (B) that is exact at
+  * its optimum, hence the duals of rows of (B) whose sides a Solver above
+  * writes, as a BendersDecompositionSolver of which (B) is a subproblem
+  * does, give a linearization of the value of (B) as a function of those
+  * sides, as for a linear program; this is what a nested Benders
+  * decomposition reads. Since the MILP master is the problem times the
+  * weight of the Objective of (B), get_dual_solution() divides the duals of
+  * the rows of (B) by it, so that they are in the scale of get_lb() and
+  * get_ub(). */
+
  bool has_dual_solution( void ) override;
 
 /*--------------------------------------------------------------------------*/
