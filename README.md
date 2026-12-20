@@ -42,9 +42,13 @@ exposes. Both empty, which is the default, is the structure described above.
 Two regimes are supported for solving the master problem, selected by a
 parameter:
 
-- a convex regime, in which the value functions enter the master objective as
-  `C05Function` and the master is solved by a bundle-type `CDASolver`, which
-  performs the (stabilized) cutting-plane loop internally;
+- a convex regime, the default, in which the value functions enter the master
+  objective as `C05Function` and the master, a copy of the `Block` that
+  follows its changes, is solved by a bundle-type `CDASolver`, which performs
+  the cutting-plane loop internally: a `BundleSolver` with no stabilization
+  and the primal master is the cutting-plane method of Kelley, with
+  `intMPStbl` 4 it has a trust region, and with `intIntVars` 1 it keeps the
+  integer `Variable` integer;
 
 - a MILP regime, in which the master is a MILP with epigraph `Variable` and the
   Benders cuts are added as dynamic `Constraint`, the solver driving the outer
@@ -52,6 +56,15 @@ parameter:
   trust region, a box around a center that moves to the incumbent of each
   serious step, taken away when no cut is violated at an incumbent that is
   not a serious step or does not touch the box.
+
+The convex regime is the one path of the `Solver`: the cuts of a phase one and
+the Pareto-optimal cut of Papadakos are given there too, and the parameters of
+the MILP regime alone (the single cut, the cap on the rounds, the scaling of
+the feasibility cuts, the trust region and the cut of Sherali and Lunday) are
+refused there rather than ignored, the same choices being those of the
+configuration of the master `Solver`. The MILP regime is still needed by the
+combinatorial cut and by the unified cut, which are not linearizations of a
+value function, and therefore cannot be given to a bundle-type master.
 
 Which of the cuts a degenerate subproblem offers is taken is a parameter as
 well: a subproblem is very often dual degenerate, so its optimal duals are a
@@ -93,7 +106,8 @@ the cut that is farthest, in the 1-norm, from the point of the master.
 
 Projecting the second-stage `Variable` out is not done on a copy: the
 complicating `Variable` are taken out of the `Constraint` of the subproblems,
-and in the MILP regime the `Block` itself is grafted into the master, so while
+and in the MILP regime the `Block` itself is grafted into the master (in the
+convex one the master is a copy of it), so while
 that lasts the `Block` is not the problem it was. It can be asked to be given
 back as it was at the end of every `compute()`, which is what lets another
 `Solver` be attached to the same `Block` and cross-checked against this one,

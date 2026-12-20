@@ -22,6 +22,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the master of the convex regime is always a copy of (B), the sub-Block
+  of `vintMasterBlock` copied into its root [see `AbstractBlock::mirror()`],
+  so that the Modification of the master never reach the other Solver of
+  (B), and the duals and the values of the Variable of (B) and of those
+  sub-Block are taken back from the copy; `int_BDSlv_FeasCut` 3 gives the
+  cut of the phase one before the Farkas certificate, as in the MILP regime,
+  `int_BDSlv_Pareto` 1 (Papadakos) gives the master Solver the cut at the
+  core point [see `BendersBFunction::set_pareto()`], and the parameters of
+  the MILP regime alone (`int_BDSlv_CutType`, `int_BDSlv_MaxRounds`,
+  `int_BDSlv_CutNorm`, `dblTRRadius`, `int_BDSlv_Pareto` 2) are refused;
+  the convex regime, the default, is the one path of the Solver, and the
+  MILP regime stays for the combinatorial cut (`int_BDSlv_FeasCut` 2) and
+  the unified cut (`int_BDSlv_Unified`), which are not linearizations of a
+  value function
+
 - in the MILP regime a dual solution is given when the master is
   continuous, its duals of the rows of (B) divided by the weight of the
   Objective of (B), as the bounds are, so that a
@@ -48,6 +63,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and 3.30 or later with the static libraries
 
 ### Fixed
+
+- in the convex regime the value functions list the x in the order of the
+  `LinearFunction` of the Objective of the master, those it does not have
+  last, as a `BundleSolver` in its sparse mode requires: in the forms of
+  `MultiStageStochasticBlock` the x of a level came in another order, and
+  `BundleSolver::set_Block()` threw
+
+- with the reformulation kept (`int_BDSlv_Restore` 0), the convex master,
+  a copy of (B), follows the changes of (B) out of the subproblems made in
+  between two calls to `compute()` [see
+  `AbstractBlock::mirror_forward_Modification()`], and a change it cannot
+  follow has the reformulation done again: the copy kept the sides that
+  the rows coupling (B) to a master above had at the first call, so that a
+  nested Benders decomposition saw the same subproblem at every point and
+  gave a wrong value (52.54 against 14.09 in `batch-planning` of
+  `MultiStageStochasticBlock`)
 
 - with the reformulation kept (`int_BDSlv_Restore` 0), a subproblem that
   changes in between two calls to `compute()` makes the next one do the

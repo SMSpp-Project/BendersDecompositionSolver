@@ -339,6 +339,12 @@ void BendersDecompositionSolver::dismantle( void )
   delete bf;
 
  v_BF1.clear();
+
+ // the replicas at the core point too, before the Variable they are on
+ for( auto bf : v_BFP )
+  delete bf;
+ v_BFP.clear();
+ v_core_x.clear();
  v_phase1.clear();
  v_BF1_max_time.clear();
 
@@ -353,6 +359,7 @@ void BendersDecompositionSolver::dismantle( void )
  f_Block_father = nullptr;
  v_watch.clear();  // after the BendersBFunction they watched
  f_sub_changed = false;
+ f_mirror_stale = false;
  f_reformulated = false;
  f_solved = false;
 
@@ -375,8 +382,12 @@ int BendersDecompositionSolver::compute( bool changedvars )
   * leaves behind the cuts of the MILP regime and the replicas of the phase
   * one, and then it is done again [see block_handling_type]. */
 
- if( f_reformulated && f_sub_changed &&
-     ( ( f_regime == eMILPMaster ) || ( ! v_BF1.empty() ) ) )
+ follow_Block();
+
+ if( f_reformulated &&
+     ( f_mirror_stale ||
+       ( f_sub_changed &&
+	 ( ( f_regime == eMILPMaster ) || ( ! v_BF1.empty() ) ) ) ) )
   dismantle();
 
  reformulate();
@@ -413,6 +424,7 @@ int BendersDecompositionSolver::compute( bool changedvars )
 
   f_value = f_master_solver->get_lb();
   f_ub = f_master_solver->get_ub();
+  f_rounds = f_master_solver->get_elapsed_iterations();
   f_solved = f_master_solver->has_var_solution();
   if( ( ! f_RecoveryBSC.empty() ) && f_solved &&
       ( ( status == kOK ) || ( status == kLowPrecision ) ) )
@@ -492,10 +504,26 @@ void BendersDecompositionSolver::get_var_solution( Configuration * solc )
  if( f_master_solver )
   f_master_solver->get_var_solution( solc );
 
- // the master is a copy of (B), whose x take the values of their copies
- if( f_mirror && f_master_solver )
+ // the master is a copy of (B), whose x take the values of their copies,
+ // as do the Variable of (B) itself and of the sub-Block kept in the master
+ if( f_mirror && f_master_solver ) {
   for( Index i = 0 ; i < v_x.size() ; ++i )
    v_x[ i ]->set_value( v_mx[ i ]->get_value() );
+  auto take = [ this ]( ColVariable & v ) {
+   if( auto cp = f_mirror->mirror_of( & v ) )
+    v.set_value( cp->get_value() );
+   };
+  auto vars = [ & ]( const Block * blk , auto & self , bool down ) -> void {
+   blk->for_each_variable_group( [ & ]( const BaseGroup & group ) {
+     for_each_as_any_of< ColVariable >( group , take ); } );
+   if( down )
+    for( Index i = 0 ; i < blk->get_number_nested_Blocks() ; ++i )
+     self( blk->get_nested_Block( i ) , self , true );
+   };
+  vars( f_Block , vars , false );
+  for( auto k : v_master_block )
+   vars( f_Block->get_nested_Block( k ) , vars , true );
+  }
 
  /* A bundle-type master evaluates the value functions at its trial points,
   * the last of which need not be the solution it returns, i.e., its
@@ -552,16 +580,40 @@ void BendersDecompositionSolver::get_dual_solution( Configuration * solc )
 							  unweigh ); } );
   }
 
+ /* The convex master is a copy of (B), whose rows have got the duals: each
+  * row of (B) that is in the master, i.e., that of (B) itself and of the
+  * sub-Block kept there, takes the dual of its copy. */
+
+ if( f_mirror ) {
+  auto take = [ this ]( RowConstraint & c ) {
+   if( auto cp = f_mirror->mirror_of( & c ) )
+    c.set_dual( cp->get_dual() );
+   };
+  auto rows = [ & ]( const Block * blk , auto & self , bool down ) -> void {
+   blk->for_each_constraint_group( [ & ]( const BaseGroup & group ) {
+     for_each_as_any_of< FRowConstraint , BoxConstraint >( group ,
+                                                           take ); } );
+   if( down )
+    for( Index i = 0 ; i < blk->get_number_nested_Blocks() ; ++i )
+     self( blk->get_nested_Block( i ) , self , true );
+   };
+  rows( f_Block , rows , false );
+  for( auto k : v_master_block )
+   rows( f_Block->get_nested_Block( k ) , rows , true );
+  }
+
  }  // end( BendersDecompositionSolver::get_dual_solution )
 
 /*--------------------------------------------------------------------------*/
 
 long BendersDecompositionSolver::get_elapsed_iterations( void ) const
 {
- if( f_regime == eMILPMaster )
+ // those of the master Solver, or, once it is gone with the reformulation
+ // [see int_BDSlv_Restore], those it had done when it was asked last
+ if( ( f_regime == eMILPMaster ) || ( ! f_master_solver ) )
   return( f_rounds );
 
- return( f_master_solver ? f_master_solver->get_elapsed_iterations() : 0 );
+ return( f_master_solver->get_elapsed_iterations() );
 
  }  // end( BendersDecompositionSolver::get_elapsed_iterations )
 
@@ -1006,6 +1058,31 @@ void BendersDecompositionSolver::reformulate( void )
                                 "convex regime cannot give it to its master "
                                 "Solver" ) );
 
+ /* In the convex regime the loop is that of the master Solver, which has
+  * its own form of each of the following: a single cut is the aggregation
+  * of the components, the trust region a stabilization, the rounds its
+  * iterations and the scaling of a cut that of the rows of its master; set
+  * here, they would do nothing at all, which is better said than done in
+  * silence. */
+
+ if( f_regime == eConvexMaster ) {
+  auto refuse = [ & ]( const char * par ) {
+   throw( std::invalid_argument( _prfx + par + " is a parameter of the "
+                                 "MILP regime, in the convex one it is the "
+                                 "Solver of the master that is configured" ) );
+   };
+  if( f_cut_type != eMultiCut )
+   refuse( "int_BDSlv_CutType" );
+  if( f_max_rounds != Inf< int >() )
+   refuse( "int_BDSlv_MaxRounds" );
+  if( f_pareto == eSheraliLunday )
+   refuse( "int_BDSlv_Pareto" );
+  if( f_cut_norm != eNoNorm )
+   refuse( "int_BDSlv_CutNorm" );
+  if( f_tr_radius > 0 )
+   refuse( "dblTRRadius" );
+  }
+
  if( f_unified != eNoUnified ) {
   if( f_regime != eMILPMaster )
    throw( std::invalid_argument( _prfx + "the unified cut needs the MILP "
@@ -1032,6 +1109,12 @@ void BendersDecompositionSolver::reformulate( void )
  const bool p1 = ( f_feas_cut == ePhaseOne ) || ( f_unified != eNoUnified );
 
  v_BF1.assign( p1 ? NS : 0 , nullptr );
+
+ // the value functions at the core point [see build_pareto()]
+ const bool par = ( f_regime == eConvexMaster ) && ( f_pareto == ePapadakos );
+ v_BFP.assign( par ? NS : 0 , nullptr );
+ v_core_x.clear();
+ v_core_x.resize( par ? NS : 0 );
  v_phase1.assign( p1 ? NS : 0 , nullptr );
 
  v_BF_max_time.assign( NS , -1 );
@@ -1043,18 +1126,24 @@ void BendersDecompositionSolver::reformulate( void )
 
  f_ignored.clear();
 
- /* The convex master has to be an AbstractBlock [see build_convex_master()]:
-  * if (B) is not one, the master is a copy of it, taken before the x leave
-  * the subproblems, and the value functions are written in the copies of
-  * the x, which are what the master Solver reads; the copies of the
-  * subproblems are ignored as the subproblems are. A copy that is only a
+ /* The convex master is a copy of (B) [see build_convex_master()], taken
+  * before the x leave the subproblems: the value functions are written in
+  * the copies of the x, which are what the master Solver reads, and the
+  * copies of the subproblems are ignored as the subproblems are. Being a
+  * Block of its own, the master keeps what happens in it, e.g., the changes
+  * of the value functions while the master Solver evaluates them, from
+  * reaching the other Solver of (B) and those above it, as the master of the
+  * MILP regime does by having (B) grafted into it. A copy that is only a
   * relaxation of (B) is no master of (B). */
 
  v_mx = v_x;
- if( ( f_regime == eConvexMaster ) &&
-     ( ! dynamic_cast< AbstractBlock * >( f_Block ) ) ) {
+ if( f_regime == eConvexMaster ) {
+  // the sub-Block the master keeps are copied into the root of the copy,
+  // which is what a master Solver reading its Block as the root and one
+  // component per sub-Block needs [see AbstractBlock::mirror()]
   f_mirror = new AbstractBlock;
-  f_mirror->mirror( f_Block );
+  f_mirror->mirror( f_Block , std::vector< Index >( v_master_block.begin() ,
+                                                    v_master_block.end() ) );
   if( ! f_mirror->get_mirror_issues().empty() ) {
    const auto why = f_mirror->get_mirror_issues().front();
    delete f_mirror;
@@ -1064,11 +1153,19 @@ void BendersDecompositionSolver::reformulate( void )
    }
   for( auto & x : v_mx )
    x = f_mirror->mirror_of( x );
+
+  // the master Solver numbers the x as the LinearFunction of the Objective
+  // of the master lists them, and wants each value function to list its x
+  // in that order [see BundleSolver::set_Block()]: the x are sorted by
+  // their position there, those it does not have going last, as they were
+  sort_x_as_objective();
   }
 
  for( Index k = 0 ; k < NS ; ++k ) {
-  f_ignored.insert( f_mirror ? f_mirror->get_nested_Block( v_sub[ k ] )
-                             : f_Block->get_nested_Block( v_sub[ k ] ) );
+  f_ignored.insert( f_mirror ?
+                    f_mirror->mirror_of_Block(
+                                     f_Block->get_nested_Block( v_sub[ k ] ) )
+                    : f_Block->get_nested_Block( v_sub[ k ] ) );
   build_BendersBFunction( k );
   }
 
@@ -1089,6 +1186,11 @@ void BendersDecompositionSolver::reformulate( void )
   std::vector< const std::string * > cfgs;
   if( ! f_Bsub_BSCfg.empty() )
    for( auto bf : v_BF ) {
+    subs.push_back( bf->get_inner_block() );
+    cfgs.push_back( & f_Bsub_BSCfg );
+    }
+  if( ! f_Bsub_BSCfg.empty() )
+   for( auto bf : v_BFP ) {
     subs.push_back( bf->get_inner_block() );
     cfgs.push_back( & f_Bsub_BSCfg );
     }
@@ -1132,6 +1234,106 @@ void BendersDecompositionSolver::reformulate( void )
  f_reformulated = true;
 
  }  // end( BendersDecompositionSolver::reformulate )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersDecompositionSolver::sort_x_as_objective( void )
+{
+ auto obj = memo_cast< FRealObjective * >( f_mirror->get_objective() );
+ auto lf = obj ? memo_cast< LinearFunction * >( obj->get_function() )
+               : nullptr;
+ if( ! lf )
+  return;
+
+ std::map< const ColVariable * , Index > pos;
+ Index p = 0;
+ for( auto it = std::as_const( lf )->begin() ;
+      it != std::as_const( lf )->end() ; ++it )
+  pos.emplace( static_cast< const ColVariable * >( & ( *it ) ) , p++ );
+
+ const auto rank = [ & pos ]( const ColVariable * x ) {
+  const auto it = pos.find( x );
+  return( it == pos.end() ? Inf< Index >() : it->second );
+  };
+
+ std::vector< Index > perm( v_mx.size() );
+ for( Index i = 0 ; i < perm.size() ; ++i )
+  perm[ i ] = i;
+ std::stable_sort( perm.begin() , perm.end() , [ & ]( Index a , Index b ) {
+  return( rank( v_mx[ a ] ) < rank( v_mx[ b ] ) ); } );
+
+ std::vector< ColVariable * > x( perm.size() );
+ std::vector< ColVariable * > mx( perm.size() );
+ for( Index i = 0 ; i < perm.size() ; ++i ) {
+  x[ i ] = v_x[ perm[ i ] ];
+  mx[ i ] = v_mx[ perm[ i ] ];
+  }
+ v_x = std::move( x );
+ v_mx = std::move( mx );
+
+ x_index.clear();
+ for( Index i = 0 ; i < v_x.size() ; ++i )
+  x_index[ v_x[ i ] ] = i;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void BendersDecompositionSolver::follow_Block( void )
+{
+ Lst_sp_Mod mods;
+ while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
+  ;  // try to acquire lock, spin on failure
+ mods.splice( mods.end() , v_mod );
+ f_mod_lock.clear( std::memory_order_release );  // release lock
+
+ /* The MILP master has (B) grafted into it, and its Solver has been told of
+  * every change of (B) already. The convex master is a copy of (B), which
+  * would silently be another problem if (B) changed and the copy did not,
+  * e.g., when (B) is a subproblem of a Benders decomposition above this one
+  * and the sides of the rows coupling it to the master above change at
+  * each evaluation: the copy is changed as (B) is, its changes reaching the
+  * master Solver, and a change it cannot follow has the reformulation done
+  * again. The changes of the subproblems, those this Solver makes while it
+  * computes comprised, are the business of the value functions. */
+
+ if( ( ! f_mirror ) || f_mirror_stale )
+  return;
+
+ for( const auto & mod : mods )
+  if( of_master( mod.get() ) &&
+      ( ! f_mirror->mirror_forward_Modification( mod.get() , eModBlck ) ) ) {
+   f_mirror_stale = true;
+   return;
+   }
+
+ }  // end( BendersDecompositionSolver::follow_Block )
+
+/*--------------------------------------------------------------------------*/
+
+bool BendersDecompositionSolver::of_master( const Modification * mod ) const
+{
+ if( auto gm = dynamic_cast< const GroupModification * >( mod ) ) {
+  for( const auto & sm : gm->sub_Modifications() )
+   if( of_master( sm.get() ) )
+    return( true );
+  return( false );
+  }
+
+ // the sub-Block of (B) the change is in, if not (B) itself
+ const Block * b = mod->get_Block();
+ while( b && ( b != f_Block ) && ( b->get_f_Block() != f_Block ) )
+  b = b->get_f_Block();
+ if( ! b )
+  return( false );
+ if( b == f_Block )
+  return( true );
+
+ for( Index k = 0 ; k < f_Block->get_number_nested_Blocks() ; ++k )
+  if( f_Block->get_nested_Block( k ) == b )
+   return( std::find( v_sub.begin() , v_sub.end() , k ) == v_sub.end() );
+ return( false );
+
+ }  // end( BendersDecompositionSolver::of_master )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1252,17 +1454,76 @@ void BendersDecompositionSolver::build_BendersBFunction( Index k )
   build_phase_one( k , cpl , A , b , isides );
   }
 
+ // so is the replica at the core point
+ if( ! v_BFP.empty() )
+  build_pareto( k , A , b , cns , sides );
+
  v_BF[ k ] = new BendersBFunction(
   sub , BendersBFunction::VarVector( v_mx ) , std::move( A ) , std::move( b ) ,
   std::move( cns ) , std::move( sides ) , nullptr );
  v_BF[ k ]->set_global_lower_bound( f_sub_lb );
 
+ if( ! v_BFP.empty() )
+  v_BF[ k ]->set_pareto( v_BFP[ k ] , f_core_move );
+
  // in the convex regime the cut of the phase one reaches the master Solver
- // as the vertical linearization of the value function
+ // as the vertical linearization of the value function, before the
+ // unbounded dual direction when it is the feasibility cut that is asked
+ // for, as the MILP regime takes it [see add_feasibility_cut()]
  if( ( f_regime == eConvexMaster ) && ( ! v_BF1.empty() ) )
-  v_BF[ k ]->set_phase_one( v_BF1[ k ] );
+  v_BF[ k ]->set_phase_one( v_BF1[ k ] , f_feas_cut == ePhaseOne );
 
  }  // end( BendersDecompositionSolver::build_BendersBFunction )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersDecompositionSolver::build_pareto(
+                       Index k , const BendersBFunction::MultiVector & A ,
+                       const BendersBFunction::RealVector & b ,
+                       const BendersBFunction::ConstraintVector & cns ,
+                       const BendersBFunction::ConstraintSideVector & sides )
+{
+ auto sub = f_Block->get_nested_Block( v_sub[ k ] );
+
+ // a copy that is a relaxation of the subproblem has a smaller value
+ // function, whose cuts are still valid, only weaker
+ auto rep = new AbstractBlock();
+ rep->mirror( sub );
+ for( auto & issue : rep->get_mirror_issues() )
+  if( f_log )
+   *f_log << "BendersDecompositionSolver: the replica at the core point of "
+          << "sub-Block " << v_sub[ k ] << " is a relaxation, " << issue
+          << std::endl;
+
+ BendersBFunction::ConstraintVector rc;
+ rc.reserve( cns.size() );
+ for( auto c : cns )
+  rc.push_back( rep->mirror_of( c ) );
+
+ /* The core point starts wherever the x are now, which is where whoever
+  * built the model left them, as in the MILP regime [see
+  * cut_strengthening_type]. */
+
+ const Index nx = v_mx.size();
+ v_core_x[ k ] = std::make_unique< std::vector< ColVariable > >( nx );
+ BendersBFunction::VarVector vx;
+ vx.reserve( nx );
+ for( Index i = 0 ; i < nx ; ++i ) {
+  auto & c = ( *v_core_x[ k ] )[ i ];
+  c.set_value( v_mx[ i ]->get_value() );
+  vx.push_back( & c );
+  }
+
+ v_BFP[ k ] = new BendersBFunction( rep , std::move( vx ) ,
+                                    BendersBFunction::MultiVector( A ) ,
+                                    BendersBFunction::RealVector( b ) ,
+                                    std::move( rc ) ,
+                                    BendersBFunction::ConstraintSideVector(
+                                                                   sides ) ,
+                                    nullptr );
+ v_BFP[ k ]->set_global_lower_bound( f_sub_lb );
+
+ }  // end( BendersDecompositionSolver::build_pareto )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1566,28 +1827,23 @@ void BendersDecompositionSolver::build_phase_one( Index k ,
 
 void BendersDecompositionSolver::build_convex_master( void )
 {
- static const std::string _prfx =
-                       "BendersDecompositionSolver::build_convex_master: ";
-
- /* The master is (B) itself: it already has the complicating Variable, the
-  * first-stage Constraint and the linear part d( x ) of the Objective, which
-  * is exactly what it means for it to be the master. What changes is what
-  * hangs below it: the subproblems, which now live inside the
+ /* The master is the copy of (B) [see reformulate()]: it already has the
+  * complicating Variable, the first-stage Constraint and the linear part
+  * d( x ) of the Objective, which is exactly what it means for it to be the
+  * master. What changes is what hangs below it: the subproblems, which now
+  * live inside the
   * BendersBFunction, are replaced by one sub-Block per value function, each
   * with no Variable and no Constraint and an Objective that *is* the value
   * function. This is the structure a bundle-type Solver expects of a
   * sum-function: a linear term at the root plus one C05Function component
   * per sub-Block.
   *
-  * The subproblems are not removed from (B): they are the sub-Block the
-  * master Solver is told to ignore [see acquire_master_solver()], so that
-  * (B) keeps owning them and the value-function sub-Block are simply added
-  * next to them. */
+  * The copies of the subproblems are not removed from it: they are the
+  * sub-Block the master Solver is told to ignore [see
+  * acquire_master_solver()], and the value-function sub-Block are simply
+  * added next to them. */
 
- f_master = f_mirror ? f_mirror : dynamic_cast< AbstractBlock * >( f_Block );
- if( ! f_master )
-  throw( std::logic_error( _prfx + "the convex master has to be assembled "
-                           "into an AbstractBlock" ) );
+ f_master = f_mirror;
 
  const bool mx = f_master->get_objective() &&
                  ( f_master->get_objective()->get_sense() == Objective::eMax );

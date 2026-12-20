@@ -190,7 +190,20 @@ namespace SMSpp_di_unipi_it
  *    last solution of each subproblem.
  *
  * Two regimes are supported for how the master (O') is solved, selected by
- * the int_BDSlv_Regime parameter:
+ * the int_BDSlv_Regime parameter. The convex one is the default and the
+ * one path of the Solver: the cutting-plane method of Kelley is a
+ * BundleSolver with no stabilization and the primal master (intMPStbl 3,
+ * intMPPrimal 1), the trust region one with intMPStbl 4, the single cut the
+ * aggregation of the components, and the Pareto-optimal cut of Papadakos
+ * and the phase one are given there as well [see cut_strengthening_type and
+ * feasibility_cut_type]. The MILP regime is still there for what a value
+ * function cannot give to its master Solver, i.e., the combinatorial
+ * (no-good) cut and the unified cut, which are cuts in the epigraph
+ * Variable of the subproblem or in no linearization at all; its own
+ * parameters (int_BDSlv_CutType, int_BDSlv_MaxRounds, int_BDSlv_CutNorm,
+ * dblTRRadius and int_BDSlv_Pareto 2) are refused by the convex regime with
+ * an exception rather than ignored, the corresponding choices being those
+ * of the configuration of the master Solver:
  *
  * - convex regime: the master Objective is \f$ d( x ) + \sum_k v^k( x ) \f$,
  *   with the v^k() entering as C05Function; the master is handed to a
@@ -272,14 +285,19 @@ namespace SMSpp_di_unipi_it
  *
  * - in the convex regime what is added are the sub-Block carrying the value
  *   functions, and they have to be sub-Block of the Block that holds the x,
- *   for that is the structure a bundle-type Solver reads: the master is (B)
- *   itself if it is an AbstractBlock, the only Block that lets a Solver add
- *   a sub-Block to it, and otherwise the copy of its abstract
- *   representation [see AbstractBlock::mirror()], whose x are those the
- *   value functions are written in and whose solution is written back into
- *   the x of (B) [see get_var_solution()]; the bundle-type Solver starts
- *   from the values the x have, which therefore have to satisfy the
- *   Constraint X of (B).
+ *   for that is the structure a bundle-type Solver reads: the master is
+ *   always the copy of the abstract representation of (B) [see
+ *   AbstractBlock::mirror()], the sub-Block that vintMasterBlock keeps in
+ *   the master being copied into its root, so that what the master Solver
+ *   changes in it reaches no other Solver of (B); the value functions are
+ *   written in the copies of the x, the solution and the dual values are
+ *   written back into (B) [see get_var_solution() and
+ *   get_dual_solution()], and the changes of (B) out of the subproblems
+ *   made in between two calls to compute() are made to the copy as well,
+ *   one that the copy cannot follow having the reformulation done again
+ *   [see AbstractBlock::mirror_forward_Modification()]; the bundle-type
+ *   Solver starts from the values the x have, which therefore have to
+ *   satisfy the Constraint X of (B).
  *
  * In neither regime are the subproblems removed from (B): they live
  * inside the BendersBFunction, and are declared *excluded* to the master
@@ -390,9 +408,10 @@ class BendersDecompositionSolver : public CDASolver
   *
   * In the convex regime the cut is the vertical linearization that the
   * BendersBFunction gives to the master Solver: the Farkas certificate, or,
-  * with #ePhaseOne, the cut of the phase one when the subproblem Solver
-  * gives no certificate [see BendersBFunction::set_phase_one()]; the
-  * no-good cut is not a linearization, and it is rejected there. */
+  * with #ePhaseOne, the cut of the phase one, the certificate being asked
+  * for only when the phase one gives none [see
+  * BendersBFunction::set_phase_one()]; the no-good cut is not a
+  * linearization, and it is rejected there. */
 
  enum feasibility_cut_type {
   eAlwaysFeasible = 0 ,  ///< the subproblem cannot be infeasible
@@ -432,7 +451,13 @@ class BendersDecompositionSolver : public CDASolver
  * static cut where \f$ 10^{-4} \f$ changes nothing, hence the default;
  * it is written for the unified cut only [see unified_cut_type], whose
  * separation problem is where a degenerate optimal face was measured, and
- * the cut is added when it is violated at the incumbent. */
+ * the cut is added when it is violated at the incumbent.
+ *
+ * In the convex regime #ePapadakos gives the cut at the core point to the
+ * master Solver as one more linearization of each value function [see
+ * build_pareto()], which the configuration of the master Solver has to ask
+ * for (e.g., two items per component and iteration of a BundleSolver);
+ * #eSheraliLunday is of the MILP regime alone. */
 
  enum cut_strengthening_type {
   eNoPareto  = 0 ,     ///< the cut the incumbent gives, whichever it is
@@ -763,19 +788,22 @@ class BendersDecompositionSolver : public CDASolver
   ///< master regime, a master_regime_type value
 
   int_BDSlv_CutType ,
-  ///< cut aggregation, a cut_aggregation_type value
+  ///< cut aggregation, a cut_aggregation_type value; of the MILP regime,
+  ///< the convex one refusing any value but the default
 
   int_BDSlv_FeasCut ,
   ///< how an infeasible subproblem is cut away, a feasibility_cut_type value
 
   int_BDSlv_MaxRounds ,
-  ///< cap on the number of cut rounds in the MILP regime
+  ///< cap on the number of cut rounds in the MILP regime, the convex one
+  ///< refusing a finite value (intMaxIter of the master Solver is the cap)
 
   int_BDSlv_Pareto ,
   ///< cut strengthening, a cut_strengthening_type value
 
   int_BDSlv_CutNorm ,
-  ///< scaling of the feasibility cuts, a feasibility_cut_norm_type value
+  ///< scaling of the feasibility cuts, a feasibility_cut_norm_type value;
+  ///< of the MILP regime, the convex one refusing any value but the default
 
   int_BDSlv_PhaseOneWeights ,
   ///< costs of the slacks of the phase one, a phase_one_weight_type value
@@ -806,7 +834,9 @@ class BendersDecompositionSolver : public CDASolver
   ///< in ( 0 , 1 )
 
   dblTRRadius ,
-  ///< initial radius of the trust region of the MILP regime, 0 for none
+  ///< initial radius of the trust region of the MILP regime, 0 for none;
+  ///< the convex one refuses a positive value, its trust region being that
+  ///< of the master Solver (intMPStbl 4 of BundleSolver)
 
   dblCutTol ,
   ///< how much a cut of the MILP regime has to be violated at the incumbent
@@ -955,9 +985,37 @@ class BendersDecompositionSolver : public CDASolver
  /// scan (B), build the master Block and the per-subproblem BendersBFunction
  void reformulate( void );
 
+ /// sort v_x and v_mx as the LinearFunction of the Objective of f_mirror
+ /// lists the x, those it does not have last [see BundleSolver::set_Block()]
+ void sort_x_as_objective( void );
+
+ /// brings into the copy that is the convex master the changes of (B) out
+ /// of the subproblems since the last compute(), which the Modification in
+ /// v_mod tell, and empties v_mod
+ void follow_Block( void );
+
+ /// whether \p mod tells of a change of (B) out of the subproblems
+ bool of_master( const Modification * mod ) const;
+
  /// detect, in sub-Block sbi, the Constraint that are linear in x and turn
  /// them into the affine mapping (A_k, b_k) of the k-th BendersBFunction
  void build_BendersBFunction( Index k );
+
+/*--------------------------------------------------------------------------*/
+ /// builds the replica of subproblem k that gives the Pareto-optimal cuts
+ /** In the convex regime with #ePapadakos the cut at the core point comes
+  *  from a replica of subproblem k, i.e., a copy of it [see
+  *  AbstractBlock::mirror()] taken once its x terms have left it, with the
+  *  same mapping \p A, \p b, \p sides on the copies of \p cns, whose
+  *  active Variable are this Solver's own and hold the core point; the value
+  *  function of subproblem k gives it to the master Solver [see
+  *  BendersBFunction::set_pareto()], which therefore needs to ask for more
+  *  than one linearization per component and iteration. */
+
+ void build_pareto( Index k , const BendersBFunction::MultiVector & A ,
+                    const BendersBFunction::RealVector & b ,
+                    const BendersBFunction::ConstraintVector & cns ,
+                    const BendersBFunction::ConstraintSideVector & sides );
 
 /*--------------------------------------------------------------------------*/
  /// build the phase-one value function of subproblem \p k
@@ -1175,6 +1233,10 @@ class BendersDecompositionSolver : public CDASolver
  /// true if a subproblem has changed since the reformulation was done
  bool f_sub_changed = false;
 
+ /// true if the convex master no longer is a copy of (B), i.e., (B) has
+ /// changed in a way its copy cannot follow [see follow_Block()]
+ bool f_mirror_stale = false;
+
  /// true while compute() runs, whose own changes are not a change
  bool f_computing = false;
 
@@ -1213,6 +1275,15 @@ class BendersDecompositionSolver : public CDASolver
 
  /// the replicas the phase-one value functions are built on
  std::vector< Block * > v_phase1;
+
+ /// the value functions at the core point, in the convex regime
+ /** One per subproblem, empty unless int_BDSlv_Pareto says #ePapadakos and
+  * the regime is the convex one [see build_pareto()]. */
+
+ std::vector< BendersBFunction * > v_BFP;
+
+ /// the Variable holding the core point of each of #v_BFP
+ std::vector< std::unique_ptr< std::vector< ColVariable > > > v_core_x;
 
  /// true once the reformulation has been done
  bool f_reformulated = false;
