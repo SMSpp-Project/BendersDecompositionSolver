@@ -728,13 +728,13 @@ class BendersDecompositionSolver : public CDASolver
  bool has_dual_solution( void ) override;
 
 /*--------------------------------------------------------------------------*/
- /// the weights of the Variable are applied
+ /// the constraints weights are applied
  /** The coefficient of a complicating Variable in a Constraint of a
   * subproblem goes in the mapping of its BendersBFunction multiplied by its
   * weight [see x_weight()], the rest being up to the Solver of the master and
   * of the subproblems, which refuse a weight they do not apply. */
 
- [[nodiscard]] bool handles_variable_weight( void ) const override {
+ [[nodiscard]] bool handles_constraints_weight( void ) const override {
   return( true );
   }
 
@@ -1126,9 +1126,9 @@ class BendersDecompositionSolver : public CDASolver
  void apply_BSCfg( Block * block , const std::string & fn ,
 		   std::vector< std::pair< Block * , Solver * > > & attached );
 
- /// the weight of the Variable of the i-th x in the subproblems
- /** The product of the weights of the Variable [see
-  * Block::set_variable_weight()] from the Block of the i-th complicating
+ /// the constraints weight of the i-th x in the subproblems
+ /** The product of the constraints weights [see
+  * Block::set_constraints_weight()] from the Block of the i-th complicating
   * Variable up to (B), the latter excluded, which is the factor by which the
   * coefficient of that Variable in a Constraint of a subproblem is
   * multiplied in the mapping of its BendersBFunction: the subproblems are

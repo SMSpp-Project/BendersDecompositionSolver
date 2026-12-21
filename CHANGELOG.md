@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the weight of the Variable of a `Block` is its constraints weight
+  [see `Block::set_constraints_weight()`]: `handles_variable_weight()` is
+  `handles_constraints_weight()`
+
 - the master of the convex regime is always a copy of (B), the sub-Block
   of `vintMasterBlock` copied into its root [see `AbstractBlock::mirror()`],
   so that the Modification of the master never reach the other Solver of

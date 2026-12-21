@@ -3077,7 +3077,7 @@ void BendersDecompositionSolver::acquire_master_solver( void )
 
 double BendersDecompositionSolver::x_weight( Index i ) const
 {
- return( v_x[ i ]->get_Block()->get_variable_weight( f_Block ) );
+ return( v_x[ i ]->get_Block()->get_constraints_weight( f_Block ) );
  }
 
 /*--------------------------------------------------------------------------*/
