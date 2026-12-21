@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that Solver finds the subproblem infeasible by about that tolerance, and
   then gives no cut and the master stays at the same point
 
+- the combinatorial cut (`int_BDSlv_FeasCut` 2) in the convex regime, the
+  vertical linearization of the value function [see
+  `BendersBFunction::intNoGood`], whose master Solver has to keep the
+  complicating Variable binary (e.g., `BundleSolver` with `intIntVars` 1),
+  the value function throwing at a point where they are not; and, in both
+  regimes, the subproblems whose Solver gives no dual solution, as a
+  mixed-integer one solved by a `:MILPSolver`, on binary complicating
+  Variable, whose optimality cut is that of the integer L-shaped method of
+  Laporte and Louveaux, which needs `dblSubLB` finite
+
 ### Changed
 
 - breaking: the weight of the Variable of a `Block` is renamed its
@@ -38,9 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the MILP regime alone (`int_BDSlv_CutType`, `int_BDSlv_MaxRounds`,
   `int_BDSlv_CutNorm`, `dblTRRadius`, `int_BDSlv_Pareto` 2) are refused;
   the convex regime, the default, is the one path of the Solver, and the
-  MILP regime stays for the combinatorial cut (`int_BDSlv_FeasCut` 2) and
-  the unified cut (`int_BDSlv_Unified`), which are not linearizations of a
-  value function
+  MILP regime stays for the unified cut (`int_BDSlv_Unified`), which is not
+  a linearization of a value function
 
 - in the MILP regime a dual solution is given when the master is
   continuous, its duals of the rows of (B) divided by the weight of the
@@ -66,6 +75,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the one of `smspp_install_rpath()`, with no test on the system or on the
   compiler [see `SMSppModule.cmake` of SMS++]; CMake 3.24 or later is needed,
   and 3.30 or later with the static libraries
+
+- in the MILP regime the combinatorial cut is the vertical linearization of
+  the `BendersBFunction` of the subproblem, written on the complicating
+  Variable that appear in it alone, which are the only ones that have to be
+  binary
 
 ### Fixed
 

@@ -57,14 +57,14 @@ parameter:
   serious step, taken away when no cut is violated at an incumbent that is
   not a serious step or does not touch the box.
 
-The convex regime is the one path of the `Solver`: the cuts of a phase one and
-the Pareto-optimal cut of Papadakos are given there too, and the parameters of
-the MILP regime alone (the single cut, the cap on the rounds, the scaling of
-the feasibility cuts, the trust region and the cut of Sherali and Lunday) are
-refused there rather than ignored, the same choices being those of the
-configuration of the master `Solver`. The MILP regime is still needed by the
-combinatorial cut and by the unified cut, which are not linearizations of a
-value function, and therefore cannot be given to a bundle-type master.
+The convex regime is the one path of the `Solver`: the cuts of a phase one,
+the Pareto-optimal cut of Papadakos and the combinatorial cut are given there
+too, and the parameters of the MILP regime alone (the single cut, the cap on
+the rounds, the scaling of the feasibility cuts, the trust region and the cut
+of Sherali and Lunday) are refused there rather than ignored, the same choices
+being those of the configuration of the master `Solver`. The MILP regime is
+still needed by the unified cut, which is not a linearization of a value
+function, and therefore cannot be given to a bundle-type master.
 
 Which of the cuts a degenerate subproblem offers is taken is a parameter as
 well: a subproblem is very often dual degenerate, so its optimal duals are a
@@ -77,7 +77,12 @@ cuts, being rays of the dual polyhedron and therefore defined up to a positive
 multiplier, can be normalized by a norm of their own coefficients; an
 infeasible subproblem whose complicating `Variable` are binary can be cut away
 by a combinatorial, or no-good, cut, which forbids the assignment at hand and
-asks nothing at all of the subproblem `Solver`; and it can be cut away by the
+asks nothing at all of the subproblem `Solver` (on binary complicating
+`Variable` a subproblem that gives no dual solution, e.g., a mixed-integer
+one, gives this cut when infeasible and the optimality cut of the integer
+L-shaped method of Laporte and Louveaux otherwise, in both regimes, the
+master `Solver` of the convex one keeping them binary); and it can be cut
+away by the
 cut of a *phase one*, i.e., of the problem that minimizes the violation of the
 coupling `Constraint` on the abstract copy the subproblem makes of itself,
 which gives each of them a slack with a cost. Which cut a given infeasibility
@@ -163,6 +168,13 @@ the combinatorial cuts are those of
 
 G. Codato, M. Fischetti "Combinatorial Benders' Cuts for Mixed-Integer Linear
 Programming" *Operations Research* 54(4), 756-766, 2006
+
+the optimality cut of a subproblem without duals is that of the integer
+L-shaped method of
+
+G. Laporte, F.V. Louveaux "The Integer L-Shaped Method for Stochastic Integer
+Programs with Complete Recourse" *Operations Research Letters* 13(3), 133-142,
+1993
 
 the normalization of the feasibility cuts follows
 

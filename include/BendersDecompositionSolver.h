@@ -44,13 +44,19 @@
  *  N. Papadakos "Practical Enhancements to the Magnanti-Wong Method"
  *  Operations Research Letters 36(4), 444 - 449, 2008
  *
- * the no-good cut on all the binary complicating Variable is the weakest
- * form of the combinatorial Benders cuts of
+ * the no-good cut on the binary complicating Variable is the weakest form
+ * of the combinatorial Benders cuts of
  *
  *  G. Codato, M. Fischetti "Combinatorial Benders' Cuts for Mixed-Integer
  *  Linear Programming" Operations Research 54(4), 756 - 766, 2006
  *
- * which restrict it to the Variable of a minimal infeasible subsystem
+ * which restrict it to the Variable of a minimal infeasible subsystem, and
+ * the optimality cut of a subproblem that gives no dual solution, on binary
+ * complicating Variable, is that of the integer L-shaped method of
+ *
+ *  G. Laporte, F.V. Louveaux "The Integer L-Shaped Method for Stochastic
+ *  Integer Programs with Complete Recourse" Operations Research Letters
+ *  13(3), 133 - 142, 1993
  *
  * and the reason why a feasibility cut is normalized, i.e., that which of the
  * many cuts a given infeasibility offers is selected is a matter of the
@@ -196,10 +202,11 @@ namespace SMSpp_di_unipi_it
  * intMPPrimal 1), the trust region one with intMPStbl 4, the single cut the
  * aggregation of the components, and the Pareto-optimal cut of Papadakos
  * and the phase one are given there as well [see cut_strengthening_type and
- * feasibility_cut_type]. The MILP regime is still there for what a value
- * function cannot give to its master Solver, i.e., the combinatorial
- * (no-good) cut and the unified cut, which are cuts in the epigraph
- * Variable of the subproblem or in no linearization at all; its own
+ * feasibility_cut_type], and so are the no-good cuts on binary x, which
+ * the value function gives as its linearizations [see
+ * BendersBFunction::intNoGood]. The MILP regime is still there for what a
+ * value function cannot give to its master Solver, i.e., the unified cut,
+ * which is a cut in the epigraph Variable of the subproblem; its own
  * parameters (int_BDSlv_CutType, int_BDSlv_MaxRounds, int_BDSlv_CutNorm,
  * dblTRRadius and int_BDSlv_Pareto 2) are refused by the convex regime with
  * an exception rather than ignored, the corresponding choices being those
@@ -310,8 +317,12 @@ namespace SMSpp_di_unipi_it
  *   inside FRowConstraint), as required by the BendersBFunction mapping;
  *
  * - the subproblems must be *convex* (typically LP), so that the LP-dual
- *   based Benders cuts are valid; integer subproblems (combinatorial /
- *   logic-based Benders) are not supported yet.
+ *   based Benders cuts are valid, unless the x are binary: then a
+ *   subproblem whose Solver gives no dual solution, e.g., a mixed-integer
+ *   one solved by a :MILPSolver, gives the optimality cut of the integer
+ *   L-shaped method of Laporte and Louveaux and, if infeasible, the no-good
+ *   cut [see BendersBFunction::intNoGood], which need dblSubLB to be finite
+ *   and, in the convex regime, a master Solver that keeps the x binary.
  *
  * Both kinds of cut are duals of the subproblem, but they ask different things
  * of the Solver that produces them. The optimality cut is a linearization of
@@ -380,12 +391,13 @@ class BendersDecompositionSolver : public CDASolver
   *   the dual, which is the classical feasibility cut and the tightest of the
   *   three, but has to be produced by the subproblem Solver;
   *
-  * - a no-good cut on all the binary complicating Variable, which merely
-  *   forbids the current assignment: it asks nothing of the subproblem
-  *   Solver, but it is only available when the complicating Variable are all
-  *   binary, and it is much weaker, cutting away one point at a time; it is
-  *   the weakest form of the combinatorial Benders cuts of Codato and
-  *   Fischetti, which restrict it to a minimal infeasible subsystem;
+  * - a no-good cut on the binary complicating Variable that appear in the
+  *   subproblem, which merely forbids the current assignment: it asks
+  *   nothing of the subproblem Solver, but it is only available when those
+  *   Variable are all binary, and it is much weaker, cutting away one point
+  *   at a time; it is the weakest form of the combinatorial Benders cuts of
+  *   Codato and Fischetti, which restrict it to a minimal infeasible
+  *   subsystem;
   *
   * - the cut of a *phase one*, i.e., of the problem that minimizes the total
   *   violation of the coupling Constraint by giving each of them a slack of
@@ -406,12 +418,15 @@ class BendersDecompositionSolver : public CDASolver
   *   relaxation still cuts no feasible x; when its cut does not cut the
   *   incumbent the Farkas certificate is asked for instead.
   *
-  * In the convex regime the cut is the vertical linearization that the
-  * BendersBFunction gives to the master Solver: the Farkas certificate, or,
-  * with #ePhaseOne, the cut of the phase one, the certificate being asked
-  * for only when the phase one gives none [see
-  * BendersBFunction::set_phase_one()]; the no-good cut is not a
-  * linearization, and it is rejected there. */
+  * In both regimes the cut is the vertical linearization that the
+  * BendersBFunction gives: the Farkas certificate, or, with #ePhaseOne, the
+  * cut of the phase one, the certificate being asked for only when the
+  * phase one gives none [see BendersBFunction::set_phase_one()], or, with
+  * #eCombinatorial, the no-good cut [see BendersBFunction::intNoGood]. The
+  * no-good cut is valid only at the binary points, hence in the convex
+  * regime the master Solver has to keep the x binary (e.g., a BundleSolver
+  * with intIntVars == 1): one that evaluates the value function at a point
+  * where they are not makes the BendersBFunction throw std::logic_error. */
 
  enum feasibility_cut_type {
   eAlwaysFeasible = 0 ,  ///< the subproblem cannot be infeasible
@@ -845,7 +860,9 @@ class BendersDecompositionSolver : public CDASolver
   dblSubLB ,
   ///< global lower bound on the value function of each subproblem, given to
   ///< its BendersBFunction for the master Solver of the convex regime
-  ///< [see BendersBFunction::set_global_lower_bound()], - Inf for none
+  ///< [see BendersBFunction::set_global_lower_bound()], - Inf for none; the
+  ///< cut of the integer L-shaped method of a subproblem whose Solver gives
+  ///< no dual solution needs it finite [see BendersBFunction::intNoGood]
 
   dblLastBDSlvPar  ///< first allowed parameter value for derived classes
   };

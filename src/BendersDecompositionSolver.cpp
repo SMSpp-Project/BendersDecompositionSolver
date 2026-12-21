@@ -1052,12 +1052,6 @@ void BendersDecompositionSolver::reformulate( void )
   throw( std::invalid_argument( _prfx + "the cut of Sherali and Lunday is "
                                 "written for the unified cut only" ) );
 
- if( ( f_regime == eConvexMaster ) && ( f_feas_cut == eCombinatorial ) )
-  throw( std::invalid_argument( _prfx + "the combinatorial cut is not a "
-                                "linearization of a value function, hence the "
-                                "convex regime cannot give it to its master "
-                                "Solver" ) );
-
  /* In the convex regime the loop is that of the master Solver, which has
   * its own form of each of the following: a single cut is the aggregation
   * of the components, the trust region a stabilization, the rounds its
@@ -1472,6 +1466,13 @@ void BendersDecompositionSolver::build_BendersBFunction( Index k )
  // for, as the MILP regime takes it [see add_feasibility_cut()]
  if( ( f_regime == eConvexMaster ) && ( ! v_BF1.empty() ) )
   v_BF[ k ]->set_phase_one( v_BF1[ k ] , f_feas_cut == ePhaseOne );
+
+ // the no-good cut is the vertical linearization of the value function, in
+ // both regimes, and the cut of the integer L-shaped method its diagonal
+ // one where the subproblem Solver gives no dual solution, as it is by
+ // default [see BendersBFunction::intNoGood]
+ if( f_feas_cut == eCombinatorial )
+  v_BF[ k ]->set_par( BendersBFunction::intNoGood , 3 );
 
  }  // end( BendersDecompositionSolver::build_BendersBFunction )
 
@@ -2219,7 +2220,8 @@ int BendersDecompositionSolver::solve_MILP_master( void )
  /* Cutting away an x at which a subproblem has no solution: which cut that is
   * is a parameter [see feasibility_cut_type]. The no-good one forbids the
   * current assignment and nothing else, hence it is written out of the
-  * incumbent rather than out of any certificate. */
+  * incumbent rather than out of any certificate, by the BendersBFunction as
+  * in the convex regime [see BendersBFunction::intNoGood]. */
 
  /* An infeasible subproblem whose Solver gives no certificate, when one is
   * needed, cannot be cut away. */
@@ -2282,23 +2284,14 @@ int BendersDecompositionSolver::solve_MILP_master( void )
    return;
    }
 
+  auto bf = v_BF[ kk ];
+  if( ! bf->has_linearization( false ) )
+   throw( std::logic_error( _prfx + "subproblem " + std::to_string( kk ) +
+                            " is infeasible and gives no no-good cut" ) );
+
   std::vector< double > ng( nx );
-  double rhs = 1;
-  for( Index i = 0 ; i < nx ; ++i ) {
-   auto xi = v_x[ i ];
-   if( ( ! xi->is_integer() ) || ( xi->get_lb() < 0 ) || ( xi->get_ub() > 1 ) )
-    throw( std::logic_error( _prfx + "a combinatorial cut needs all the "
-                             "complicating Variable to be binary" ) );
-
-   if( xi->get_value() > 0.5 ) {  // the ones of the assignment
-    ng[ i ] = 1;
-    --rhs;
-    }
-   else
-    ng[ i ] = -1;
-   }
-
-  add_cut( nullptr , ng , rhs , false );
+  bf->get_linearization_coefficients( ng.data() , Range( 0 , nx ) );
+  add_cut( nullptr , ng , bf->get_linearization_constant() , false );
   };
 
  /* Evaluating one value function at the point the x currently hold, and
