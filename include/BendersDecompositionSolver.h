@@ -964,6 +964,12 @@ class BendersDecompositionSolver : public CDASolver
  [[nodiscard]] const std::string & str_par_idx2str( idx_type idx )
   const override;
 
+ using CDASolver::set_par;  // restore the hidden overloaded methods
+ using CDASolver::get_int_par;
+ using CDASolver::get_dbl_par;
+ using CDASolver::get_str_par;
+ using CDASolver::get_vint_par;
+
  /// set an int parameter
  /** Besides its own ones, BendersDecompositionSolver listens to intMaxThread
   * of ThinComputeInterface: the number of threads evaluating the

@@ -83,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BendersDecompositionSolver` keeps in view all the `set_par()` and
+  `get_*_par()` of its base, by index and by name, which those it redefines
+  hid when it is the static type of the call (e.g.,
+  `set_par( "intMaxIter" , 5 )` did not compile)
+
 - in the convex regime the value functions list the x in the order of the
   `LinearFunction` of the Objective of the master, those it does not have
   last, as a `BundleSolver` in its sparse mode requires: in the forms of
