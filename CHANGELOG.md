@@ -93,6 +93,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `compute()` holds the mutex of the `Solver` by a `std::unique_lock`, and
+  `lock()`s (B) by a `BlockLock`, unless its identity owns it already, as
+  `Block.h` asks of a `Solver` that changes its `Block`, while the changes
+  of (B) are followed and a stale reformulation is dismantled, and, with
+  `eRestoreBlock`, while the solution is written into (B), the
+  `BendersBFunction` having its identity lent, and the reformulation is
+  dismantled; it returns `kBlockLocked` if (B) cannot be locked. (B) is not
+  locked while the reformulation is done, which registers to the
+  subproblems their `Solver`, possibly in other threads, nor while the
+  master is solved, the `Solver` of the master and of the subproblems
+  locking what they solve themselves
+
 - the master of the MILP regime, when it is dismantled, gives (B) back to
   the father it had when it was grafted only if (B) is still in the
   master: whoever has taken (B) meanwhile, as a `LagrangianDualSolver`

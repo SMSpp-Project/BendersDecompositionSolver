@@ -719,7 +719,18 @@ class BendersDecompositionSolver : public CDASolver
  /** Drives the master solver according to the selected regime, returning the
   * usual Solver status codes. In the MILP regime this runs the outer Benders
   * cut loop; in the convex regime it delegates to the bundle-type master
-  * solver, which performs the cutting-plane loop internally. */
+  * solver, which performs the cutting-plane loop internally.
+  *
+  * The mutex of the Solver is held for the whole call. (B) is lock()-ed,
+  * unless the identity of the Solver owns it already [see
+  * Block::is_owned_by()], while its changes are followed and a stale
+  * reformulation is dismantled, and, with eRestoreBlock, while the
+  * solution is written into it (the BendersBFunction having the identity
+  * lent) and the reformulation is dismantled; it is not while the
+  * reformulation is done, which registers to the subproblems their Solver,
+  * possibly in other threads, nor while the master is solved, since the
+  * Solver of the master and of the subproblems lock what they solve
+  * themselves. kBlockLocked is returned if (B) cannot be locked. */
  int compute( bool changedvars = true ) override;
 
 /** @} ---------------------------------------------------------------------*/

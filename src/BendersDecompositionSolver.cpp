@@ -502,6 +502,10 @@ void BendersDecompositionSolver::dismantle( void )
 
 int BendersDecompositionSolver::compute( bool changedvars )
 {
+ // the mutex is given back however this method is left, the exceptions
+ // included
+ std::unique_lock< Solver > self( *this );
+
  f_start = std::chrono::steady_clock::now();
 
  /* The reformulation is done by set_Block(), with the parameters the Solver
@@ -513,13 +517,33 @@ int BendersDecompositionSolver::compute( bool changedvars )
   * leaves behind the cuts of the MILP regime and the replicas of the phase
   * one, and then it is done again [see block_handling_type]. */
 
- follow_Block();
+ /* (B) is lock()-ed, unless the identity of this Solver owns it already,
+  * while its changes are followed and the reformulation is dismantled,
+  * which puts back what it changed in the subproblems. It is given back
+  * before the reformulation is done, which registers to each subproblem
+  * its Solver, possibly in other threads, and that Solver locks the
+  * subproblem itself; the Solver of the master and of the subproblems lock
+  * what they solve as they compute. (B) is locked again when this Solver
+  * writes the solution into it and dismantles the reformulation at the
+  * end. One that cannot be locked is reported by the return value. */
 
- if( f_reformulated &&
-     ( f_mirror_stale ||
-       ( f_sub_changed &&
-	 ( ( f_regime == eMILPMaster ) || ( ! v_BF1.empty() ) ) ) ) )
-  dismantle();
+ if( ! f_Block )
+  throw( std::logic_error( "BendersDecompositionSolver::compute: no Block "
+                           "is set" ) );
+
+ {
+  BlockLock lck( f_Block , f_id );
+  if( ! lck )
+   return( kBlockLocked );
+
+  follow_Block();
+
+  if( f_reformulated &&
+      ( f_mirror_stale ||
+	( f_sub_changed &&
+	  ( ( f_regime == eMILPMaster ) || ( ! v_BF1.empty() ) ) ) ) )
+   dismantle();
+  }
 
  reformulate();
 
@@ -571,9 +595,29 @@ int BendersDecompositionSolver::compute( bool changedvars )
   * [see get_var_solution()]. */
 
  if( f_restore == eRestoreBlock ) {
+  BlockLock lck( f_Block , f_id );
+  if( ! lck )
+   return( kBlockLocked );
+
+  // the value functions, and through them the Solver of the subproblems,
+  // which are evaluated once more in the convex regime, have the identity
+  // of this Solver lent while the solution is written, and so find (B)
+  // owned; they get theirs back on every way out of there
   const bool solved = f_solved;
-  if( solved )
+  if( solved ) {
+   struct Lend {
+    std::vector< BendersBFunction * > & bfs;
+    ~Lend() {
+     for( auto bf : bfs )
+      if( bf )
+       bf->set_id();
+     }
+    } lend{ v_BF };
+   for( auto bf : v_BF )
+    if( bf )
+     bf->set_id( f_id );
    get_var_solution();
+   }
   dismantle();
   f_solved = solved;
   }
