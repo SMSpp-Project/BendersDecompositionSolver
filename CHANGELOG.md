@@ -83,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the subproblems evaluated, attached or solved in parallel run on the
+  threads that the process can create, the calling one included, when it
+  cannot create all of those that `intMaxThread` asks for
+  (`std::system_error`); before, the process ended in `std::terminate()`
+
 - `follow_Block()` takes the active lock on the queue of the
   `Modification` by a scoped lock, which is given back however the scope is
   left, also by an exception

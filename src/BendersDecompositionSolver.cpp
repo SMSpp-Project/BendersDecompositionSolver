@@ -48,6 +48,8 @@
 
 #include <mutex>
 
+#include <system_error>
+
 #include <thread>
 
 /*--------------------------------------------------------------------------*/
@@ -136,7 +138,9 @@ static const std::vector< std::string > str_pars_BDSlv = {
 
 // calls one( k ) for each k in [ 0 , K ), in at most nt threads (this one
 // among them), each k taken by the first thread that is free; the first
-// exception thrown stops the others at their next k and is thrown again here
+// exception thrown stops the others at their next k and is thrown again here;
+// the threads that cannot be created (std::system_error) are left out, and
+// those that have been, this one included, do all the k
 
 static void parallel_for( std::size_t K , int nt ,
 			  const std::function< void( std::size_t ) > & one )
@@ -172,8 +176,11 @@ static void parallel_for( std::size_t K , int nt ,
 
  std::vector< std::thread > pool;
  pool.reserve( nt - 1 );
- for( int t = 1 ; t < nt ; ++t )
-  pool.emplace_back( worker );
+ try {
+  for( int t = 1 ; t < nt ; ++t )
+   pool.emplace_back( worker );
+  }
+ catch( const std::system_error & ) {}  // fewer threads, the same work
  worker();
  for( auto & th : pool )
   th.join();
