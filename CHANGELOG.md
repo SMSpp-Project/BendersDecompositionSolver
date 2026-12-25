@@ -93,6 +93,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the master of the MILP regime, when it is dismantled, gives (B) back to
+  the father it had when it was grafted only if (B) is still in the
+  master: whoever has taken (B) meanwhile, as a `LagrangianDualSolver`
+  does with its components in between two `compute()`, keeps it, and (B)
+  gets the listener of the father it has; before, (B) was taken away from
+  there
+
 - in the MILP regime the master passes the `Modification` of (B) to the
   father (B) had, which the Solver above (B) listen to, e.g., in a nested
   Benders decomposition; before, they stopped at the master, which has no

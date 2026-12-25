@@ -442,13 +442,19 @@ void BendersDecompositionSolver::dismantle( void )
 
   /* (B) goes back to its father, under the lock of (B) [see
    * build_MILP_master()], and with the listener of the father: the master
-   * Solver, un-registered above, has told (B) that nobody listens to it. */
+   * Solver, un-registered above, has told (B) that nobody listens to it.
+   * This is only if (B) is still with the master: whoever has moved it
+   * since then, say a Solver of its father that gives it back to its own
+   * father in between two compute() and takes it to the master again
+   * afterwards, has it, and (B) only gets the listener of that father. */
 
   f_master->access_nested_Blocks().clear();
   if( f_Block ) {
    BlockLock lck( f_Block , f_id );
-   f_Block->set_f_Block( f_Block_father );
-   if( f_Block_father && f_Block_father->anyone_there() )
+   if( f_Block->get_f_Block() == f_master )
+    f_Block->set_f_Block( f_Block_father );
+   const auto father = f_Block->get_f_Block();
+   if( father && father->anyone_there() )
     f_Block->anyone_there( true );
    }
   delete f_master;
