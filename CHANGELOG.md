@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the active lock on the queue of the `Modification` is taken by the
+  `FlagLock` of SMS++, which does the same, rather than by a private copy of
+  it (`ModLock`)
+
 - breaking: the weight of the Variable of a `Block` is renamed its
   constraints weight [see `Block::set_constraints_weight()`], with no alias
   for the old names: `handles_variable_weight()` is
