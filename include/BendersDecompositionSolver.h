@@ -700,6 +700,15 @@ class BendersDecompositionSolver : public CDASolver
   * Block together with one BendersBFunction per sub-Block. */
  void set_Block( Block * block ) override;
 
+/*--------------------------------------------------------------------------*/
+ /// set the ostream for the log
+ /** The log goes to this Solver and, through their BendersBFunction, to the
+  * Solver of the sub-Blocks (those of the phase one and of the replica at
+  * the core point included), also those that are registered after this call,
+  * at the first compute() of each [see BendersBFunction::set_inner_log()];
+  * the master Solver gets it at each compute(), before its ComputeConfig. */
+ void set_log( std::ostream * log_stream = nullptr ) override;
+
 /** @} ---------------------------------------------------------------------*/
 /*-------------------- METHODS FOR SOLVING THE Block -----------------------*/
 /*--------------------------------------------------------------------------*/

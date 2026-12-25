@@ -277,6 +277,17 @@ BendersDecompositionSolver::~BendersDecompositionSolver( void )
 
 /*--------------------------------------------------------------------------*/
 
+void BendersDecompositionSolver::set_log( std::ostream * log_stream )
+{
+ CDASolver::set_log( log_stream );
+ for( auto bfs : { & v_BF , & v_BF1 , & v_BFP } )
+  for( auto bf : *bfs )
+   if( bf )
+    bf->set_inner_log( f_log );
+ }
+
+/*--------------------------------------------------------------------------*/
+
 void BendersDecompositionSolver::set_Block( Block * block )
 {
  if( block == f_Block )  // nothing to do
@@ -1570,6 +1581,8 @@ void BendersDecompositionSolver::build_BendersBFunction( Index k )
   sub , BendersBFunction::VarVector( v_mx ) , std::move( A ) , std::move( b ) ,
   std::move( cns ) , std::move( sides ) , nullptr );
  v_BF[ k ]->set_global_lower_bound( f_sub_lb );
+ if( f_log )  // the log of its Solver [see set_log()]
+  v_BF[ k ]->set_inner_log( f_log );
 
  if( ! v_BFP.empty() )
   v_BF[ k ]->set_pareto( v_BFP[ k ] , f_core_move );
@@ -1637,6 +1650,8 @@ void BendersDecompositionSolver::build_pareto(
                                                                    sides ) ,
                                     nullptr );
  v_BFP[ k ]->set_global_lower_bound( f_sub_lb );
+ if( f_log )  // the log of its Solver [see set_log()]
+  v_BFP[ k ]->set_inner_log( f_log );
 
  }  // end( BendersDecompositionSolver::build_pareto )
 
@@ -1935,6 +1950,8 @@ void BendersDecompositionSolver::build_phase_one( Index k ,
                                     std::move( A1 ) , std::move( b1 ) ,
                                     std::move( cns ) , std::move( sides1 ) ,
                                     nullptr );
+ if( f_log )  // the log of its Solver [see set_log()]
+  v_BF1[ k ]->set_inner_log( f_log );
 
  }  // end( BendersDecompositionSolver::build_phase_one )
 

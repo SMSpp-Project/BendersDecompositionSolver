@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `BendersDecompositionSolver::set_log()` gives the log also to the
+  `Solver` of the sub-`Block`s, those of the phase one and of the replica at
+  the core point included, by `BendersBFunction::set_inner_log()` of SMS++,
+  which gives it also to those registered later at their first `compute()`;
+  before, only the master `Solver` had it
+
 - the active lock on the queue of the `Modification` is taken by the
   `FlagLock` of SMS++, which does the same, rather than by a private copy of
   it (`ModLock`)
