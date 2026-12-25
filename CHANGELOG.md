@@ -83,6 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `follow_Block()` takes the active lock on the queue of the
+  `Modification` by a scoped lock, which is given back however the scope is
+  left, also by an exception
+
 - `BendersDecompositionSolver` keeps in view all the `set_par()` and
   `get_*_par()` of its base, by index and by name, which those it redefines
   hid when it is the static type of the call (e.g.,

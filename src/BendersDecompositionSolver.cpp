@@ -57,6 +57,33 @@
 using namespace SMSpp_di_unipi_it;
 
 /*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// a scoped active lock on f_mod_lock
+/** It spins on the flag until it sets it and clears it when it is destroyed,
+ * so that the flag is given back however the scope is left, also by an
+ * exception (say, the std::bad_alloc of a push_back()). */
+
+class ModLock {
+ public:
+  explicit ModLock( std::atomic_flag & flag ) : f_flag( flag ) {
+   while( f_flag.test_and_set( std::memory_order_acquire ) )
+    ;
+   }
+
+  ModLock( const ModLock & ) = delete;
+  ModLock & operator=( const ModLock & ) = delete;
+
+  ~ModLock() { f_flag.clear( std::memory_order_release ); }
+
+ private:
+  std::atomic_flag & f_flag;  ///< the flag that is held
+ };
+
+}  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
 /*----------------------------- STATIC MEMBERS -----------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -1275,10 +1302,10 @@ void BendersDecompositionSolver::sort_x_as_objective( void )
 void BendersDecompositionSolver::follow_Block( void )
 {
  Lst_sp_Mod mods;
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-  ;  // try to acquire lock, spin on failure
- mods.splice( mods.end() , v_mod );
- f_mod_lock.clear( std::memory_order_release );  // release lock
+ {
+  ModLock lck( f_mod_lock );
+  mods.splice( mods.end() , v_mod );
+  }
 
  /* The MILP master has (B) grafted into it, and its Solver has been told of
   * every change of (B) already. The convex master is a copy of (B), which
