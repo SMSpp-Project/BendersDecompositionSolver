@@ -288,7 +288,10 @@ namespace SMSpp_di_unipi_it
  *   this Solver's own, holding them, into which (B) is *grafted* as its only
  *   sub-Block. The master Solver sees the x, the X and the d( x ) through
  *   (B), and (B) is left exactly as it was, whence *any* Block can be the
- *   root here;
+ *   root here. (B) keeps being a sub-Block of its father, if it has one,
+ *   and the master passes it the Modification of (B), not its own ones, so
+ *   that the Solver above (B), e.g., those of a Benders decomposition of
+ *   which (B) is a subproblem, are told of the changes of (B) as before;
  *
  * - in the convex regime what is added are the sub-Block carrying the value
  *   functions, and they have to be sub-Block of the Block that holds the x,
@@ -1193,6 +1196,8 @@ class BendersDecompositionSolver : public CDASolver
  std::unordered_set< Block * > f_ignored;
 
  /// the father (B) had before being grafted into the master, if it was
+ /** The master passes it the Modification of (B) while (B) is grafted, and
+  * (B) goes back to it, under the lock of (B), when the master goes. */
  Block * f_Block_father{};
 
  /// the master Solver, created via factory and attached to f_master

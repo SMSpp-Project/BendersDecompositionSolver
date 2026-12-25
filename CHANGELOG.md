@@ -87,6 +87,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- in the MILP regime the master passes the `Modification` of (B) to the
+  father (B) had, which the Solver above (B) listen to, e.g., in a nested
+  Benders decomposition; before, they stopped at the master, which has no
+  father. When (B) goes back to its father, it is told whether anyone
+  listens to it, which the master Solver, un-registered before, had set to
+  no
+
+- the father of (B) and of the subproblems is changed under the lock of the
+  `Block`, since whoever changes it in another thread reads it in
+  `add_Modification()`
+
 - the subproblems evaluated, attached or solved in parallel run on the
   threads that the process can create, the calling one included, when it
   cannot create all of those that `intMaxThread` asks for

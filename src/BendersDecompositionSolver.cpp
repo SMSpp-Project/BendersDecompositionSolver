@@ -106,6 +106,104 @@ static const std::vector< std::string > str_pars_BDSlv = {
  };
 
 /*--------------------------------------------------------------------------*/
+/*-------------------------- THE MASTER OF (B) -----------------------------*/
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/* The master of the MILP regime: an AbstractBlock into which (B) is grafted
+ * as its only sub-Block [see build_MILP_master()], while the father of (B)
+ * keeps it among its sub-Block. The Modification of (B) come here, being the
+ * father of (B) now, and are passed to the father (B) had as well, so that
+ * whoever listens to that one hears them as before the graft; those of the
+ * master itself (the epigraph Variable, the cuts and the rows of the trust
+ * region) are of this Solver alone and are not. No weight is involved: the
+ * Modification is the same object, (B) is not changed, and the master is
+ * not an ancestor of that father, hence a Solver gets the Modification once,
+ * from the only one of the two chains it is on. A channel is a name of one
+ * chain, and on the other one the Modification goes on the default channel.
+ */
+
+class MILPMaster : public AbstractBlock
+{
+ public:
+
+ MILPMaster( Block * graft , Block * father )
+  : AbstractBlock() , f_graft( graft ) , f_father( father ) {}
+
+ void add_Modification( sp_Mod mod , ChnlName chnl = 0 ) override {
+  const bool mine = chnl && std::any_of( v_GroupMod.begin() ,
+                                         v_GroupMod.end() ,
+                                         [ chnl ]( const auto & gm ) {
+                                          return( gm.first == chnl ); } );
+  if( f_father )
+   forward( mod , mine ? 0 : chnl );
+  AbstractBlock::add_Modification( std::move( mod ) ,
+                                   ( chnl && ( ! mine ) ) ? 0 : chnl );
+  }
+
+ // what is read by anyone listening to (B) is read on both chains
+ [[nodiscard]] Modification::ModConcern concerned( void ) const override {
+  auto c = AbstractBlock::concerned();
+  if( f_father ) {
+   c |= f_father->concerned();
+   if( c & Modification::eModPhys )
+    c |= Modification::eModAbst;
+   }
+  return( c );
+  }
+
+ [[nodiscard]] bool variable_ops_taken_whole( void ) const override {
+  return( AbstractBlock::variable_ops_taken_whole() &&
+          ( ( ! f_father ) || f_father->variable_ops_taken_whole() ) );
+  }
+
+ private:
+
+ // 1 if all the atomic Modification in mod are of (B) or below it, 0 if
+ // none is (or there is none), -1 if some are and some are not
+ int of_graft( const Modification * mod ) const {
+  if( auto gm = dynamic_cast< const GroupModification * >( mod ) ) {
+   int r = 2;  // nothing seen yet
+   for( const auto & sm : gm->sub_Modifications() ) {
+    const int o = of_graft( sm.get() );
+    if( o == 2 )
+     continue;
+    if( ( o < 0 ) || ( ( r != 2 ) && ( r != o ) ) )
+     return( -1 );
+    r = o;
+    }
+   return( r );
+   }
+
+  for( const Block * b = mod->get_Block() ; b && ( b != this ) ;
+       b = b->get_f_Block() )
+   if( b == f_graft )
+    return( 1 );
+  return( 0 );
+  }
+
+ // passes to the father of (B) what of mod is of (B): a group of (B) alone
+ // whole, a mixed one by its pieces
+ void forward( const sp_Mod & mod , ChnlName chnl ) {
+  const int o = of_graft( mod.get() );
+  if( o == 1 )
+   f_father->add_Modification( mod , chnl );
+  else
+   if( o < 0 ) {
+    const auto & gm = static_cast< const GroupModification & >( *mod );
+    for( const auto & sm : gm.sub_Modifications() )
+     forward( sm , chnl );
+    }
+  }
+
+ Block * f_graft;   ///< (B)
+ Block * f_father;  ///< the father (B) had before the graft, if any
+ };
+
+}  // end( unnamed namespace )
+
+/*--------------------------------------------------------------------------*/
 /*------------------------------- FUNCTIONS --------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -272,6 +370,7 @@ void BendersDecompositionSolver::dismantle( void )
 
  for( auto bf : v_BF )
   if( auto sub = bf ? bf->get_inner_block() : nullptr ) {
+   BlockLock lck( sub , f_id );  // see build_MILP_master()
    bf->set_inner_block( nullptr , false );
    sub->set_f_Block( f_Block );
    }
@@ -330,9 +429,17 @@ void BendersDecompositionSolver::dismantle( void )
   for( auto bf : v_BF )
    delete bf;
 
+  /* (B) goes back to its father, under the lock of (B) [see
+   * build_MILP_master()], and with the listener of the father: the master
+   * Solver, un-registered above, has told (B) that nobody listens to it. */
+
   f_master->access_nested_Blocks().clear();
-  if( f_Block )
+  if( f_Block ) {
+   BlockLock lck( f_Block , f_id );
    f_Block->set_f_Block( f_Block_father );
+   if( f_Block_father && f_Block_father->anyone_there() )
+    f_Block->anyone_there( true );
+   }
   delete f_master;
   v_eta = nullptr;
   v_cuts = nullptr;
@@ -1892,9 +1999,16 @@ void BendersDecompositionSolver::build_MILP_master( void )
                            "the epigraph Variable of a maximising one taking "
                            "an initial bound that is problem-dependent" ) );
 
- f_master = new AbstractBlock;
+ /* The father of (B) is written under the lock of (B), as it is read by
+  * add_Modification() of whoever changes (B) in another thread, who owns it
+  * meanwhile: if the lock fails, (B) is held in this thread already, and no
+  * other thread can be changing it. */
+
+ BlockLock lck( f_Block , f_id );
  f_Block_father = f_Block->get_f_Block();
+ f_master = new MILPMaster( f_Block , f_Block_father );
  f_master->add_nested_Block( f_Block );
+ lck.unlock();
 
  /* One epigraph Variable per subproblem, or a single one for all of them if
   * the cuts are aggregated. They are bounded below by zero, which is what
