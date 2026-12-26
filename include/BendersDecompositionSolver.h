@@ -242,7 +242,15 @@ namespace SMSpp_di_unipi_it
  *   Solver that is not, e.g., a Lagrangian dual, gives a
  *   value above the cut, and the loop stops with the master value as lower
  *   bound and the values at the incumbent as upper one, returning
- *   kLowPrecision if they are farther apart than dblRelAcc says.
+ *   kLowPrecision if they are farther apart than dblRelAcc says. The loop
+ *   also stops, with kOK, as soon as the master value (without the box of
+ *   the trust region below) is within dblRelAcc times max( 1 , | value | )
+ *   of the best upper bound found so far, whether or not some cut is still
+ *   violated at the incumbent: a master whose optimal face is not a single
+ *   point can give, round after round, incumbents where the model is not
+ *   exact yet and whose value is the one of the solution; the x are then
+ *   put back to those of the best upper bound, where the value functions
+ *   are evaluated once more, and the solution is that one.
  *
  * With dblTRRadius > 0 the MILP regime is stabilized by a trust
  * region: the master has the box \f$ | x_i - c_i | \leq \delta \f$ around a
@@ -1029,7 +1037,16 @@ class BendersDecompositionSolver : public CDASolver
 /*--------------------------------------------------------------------------*/
 
  /// scan (B), build the master Block and the per-subproblem BendersBFunction
- void reformulate( void );
+ /** (B) is lock()-ed by the identity of this Solver, unless it owns it
+  * already, while its abstract representation is generated, it is copied
+  * (convex regime) and each subproblem is made the inner Block of its
+  * BendersBFunction, i.e., while the father of the subproblems and their
+  * rows change, so that whoever reads the Block tree under a lock never
+  * finds a half-changed father; it is given back before the Solver of the
+  * subproblems, which lock them in turn, are attached. Returns false, having
+  * done nothing, if (B) cannot be locked. */
+
+ bool reformulate( void );
 
  /// sort v_x and v_mx as the LinearFunction of the Objective of f_mirror
  /// lists the x, those it does not have last [see BundleSolver::set_Block()]
@@ -1369,6 +1386,13 @@ class BendersDecompositionSolver : public CDASolver
  /// the epigraph part of that core point, one per subproblem, which a
  /// unified cut needs and an ordinary one does not
  std::vector< double > v_core_eta;
+
+ /// the solution of the MILP regime when its loop has stopped at the
+ /// incumbent of the best upper bound rather than at the last one of the
+ /// master: the Variable of (B) the master holds, the x and the epigraph
+ /// Variable with their values, written back by get_var_solution() in place
+ /// of the solution of the master Solver; empty otherwise
+ std::vector< std::pair< ColVariable * , double > > v_best_sol;
 
  /// the number of cuts added to the MILP master
  long f_cuts = 0;

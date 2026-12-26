@@ -97,6 +97,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `reformulate()`, called by `set_Block()` and `compute()`, `lock()`s (B)
+  while it generates its abstract representation, copies it and makes each
+  subproblem the inner `Block` of its `BendersBFunction`, which changes the
+  father of the subproblem and its rows, and gives it back before the
+  `Solver` of the subproblems are attached: all this was done with (B)
+  unlocked, and whoever read the `Block` tree under a lock could find a
+  half-changed father. `compute()` returns `kBlockLocked` and `set_Block()`
+  throws, leaving the `Solver` without a `Block`, if (B) cannot be locked
+
+- the cut loop of the MILP regime, with the ordinary cuts and with the
+  unified ones, stops with `kOK` as soon as the master value (without the
+  box of the trust region) is within `dblRelAcc` of the best upper bound,
+  even if a cut is still violated at the incumbent, and puts the solution
+  back to that of the best upper bound, where the value functions are
+  evaluated once more: a master whose optimal face is not a single point
+  went on for thousands of rounds over incumbents of the same value (the
+  unified cuts have an upper bound only from the rounds where their
+  separation finds nothing)
+
 - `dismantle()` deletes the `Objective` of the value-function sub-`Block`
   of the convex master, and with it the `BendersBFunction`, the
   `Objective` and the epigraph `Variable` of the MILP master, and the

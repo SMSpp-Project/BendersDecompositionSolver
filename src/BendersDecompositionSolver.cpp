@@ -301,8 +301,12 @@ void BendersDecompositionSolver::set_Block( Block * block )
   * wanted unless (B) has to be a problem of its own in between two calls to
   * compute() [see block_handling_type]. */
 
- if( block && ( f_restore == eKeepReformulation ) )
-  reformulate();
+ if( block && ( f_restore == eKeepReformulation ) && ( ! reformulate() ) ) {
+  // nothing has been done, and the Solver is left without a Block
+  CDASolver::set_Block( nullptr );
+  throw( std::runtime_error( "BendersDecompositionSolver::set_Block: "
+                             "unable to lock the Block" ) );
+  }
  }
 
 /*--------------------------------------------------------------------------*/
@@ -507,6 +511,7 @@ void BendersDecompositionSolver::dismantle( void )
  v_sub.clear();
  f_ignored.clear();
  v_x.clear();
+ v_best_sol.clear();  // the epigraph Variable it points to are gone
  v_mx.clear();
  x_index.clear();
  f_master = nullptr;
@@ -568,7 +573,8 @@ int BendersDecompositionSolver::compute( bool changedvars )
    dismantle();
   }
 
- reformulate();
+ if( ! reformulate() )
+  return( kBlockLocked );
 
  // the changes this Solver makes to the subproblems are none of the above
  struct Computing
@@ -582,6 +588,7 @@ int BendersDecompositionSolver::compute( bool changedvars )
 
  f_solved = false;
  f_recovered = false;
+ v_best_sol.clear();
 
  int status;
 
@@ -689,8 +696,15 @@ void BendersDecompositionSolver::get_var_solution( Configuration * solc )
   * subproblems are gone after compute(), which has written the solution
   * into (B) already, and there is nothing left to do. */
 
- if( f_master_solver )
-  f_master_solver->get_var_solution( solc );
+ // the loop of the MILP regime may have stopped at the solution of the best
+ // upper bound rather than at the last one of the master [see v_best_sol]
+ if( f_master_solver ) {
+  if( v_best_sol.empty() )
+   f_master_solver->get_var_solution( solc );
+  else
+   for( auto & [ v , val ] : v_best_sol )
+    v->set_value( val );
+  }
 
  // the master is a copy of (B), whose x take the values of their copies,
  // as do the Variable of (B) itself and of the sub-Block kept in the master
@@ -1158,15 +1172,26 @@ const std::string & BendersDecompositionSolver::get_str_par(
 /*------------------------- PROTECTED METHODS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
-void BendersDecompositionSolver::reformulate( void )
+bool BendersDecompositionSolver::reformulate( void )
 {
  static const std::string _prfx = "BendersDecompositionSolver::reformulate: ";
 
  if( f_reformulated )  // the reformulation is done already
-  return;
+  return( true );
 
  if( ! f_Block )
   throw( std::logic_error( _prfx + "no Block is set" ) );
+
+ /* (B) is lock()-ed, and with it its sub-Block, while it is read and the
+  * subproblems are taken into the BendersBFunction, which makes itself the
+  * father of each of them and takes the x out of its rows: whoever reads
+  * the Block tree, or claims its sub-Block, under a lock waits for that.
+  * The lock is given back however the method is left, and before the
+  * Solver of the subproblems are attached, since they lock them. */
+
+ BlockLock lck( f_Block , f_id );
+ if( ! lck )
+  return( false );
 
  // the abstract representation, which no other Solver may have asked for
  f_Block->generate_abstract_variables();
@@ -1351,6 +1376,8 @@ void BendersDecompositionSolver::reformulate( void )
   build_BendersBFunction( k );
   }
 
+ lck.unlock();
+
  /* Each subproblem needs a Solver of its own, since evaluating the value
   * function means solving it: which one is a Configuration matter, so that
   * heterogeneous subproblems can be dealt with. Giving a subproblem its
@@ -1414,6 +1441,7 @@ void BendersDecompositionSolver::reformulate( void )
 
  f_sub_changed = false;
  f_reformulated = true;
+ return( true );
 
  }  // end( BendersDecompositionSolver::reformulate )
 
@@ -2708,9 +2736,39 @@ int BendersDecompositionSolver::solve_MILP_master( void )
  // the scale of the problem, as mval and inc_value are, the master being the
  // problem times the weight of (B) [see build_MILP_master()]
 
+ /* The solution of the round of best_ub, kept to be put back if the loop
+  * stops on the gap rather than at the last incumbent [see close_at_best],
+  * where it becomes v_best_sol: the Variable of (B) the master holds, as
+  * get_var_solution() reads them, the x and the epigraph Variable. */
+
+ std::vector< std::pair< ColVariable * , double > > best_sol;
+
+ auto keep_best = [ & ]( void ) {
+  best_sol.clear();
+  auto keep = [ & ]( ColVariable & v ) {
+   best_sol.emplace_back( & v , v.get_value() );
+   };
+  auto vars = [ & ]( const Block * blk , auto & self , bool down ) -> void {
+   blk->for_each_variable_group( [ & ]( const BaseGroup & group ) {
+     for_each_as_any_of< ColVariable >( group , keep ); } );
+   if( down )
+    for( Index i = 0 ; i < blk->get_number_nested_Blocks() ; ++i )
+     self( blk->get_nested_Block( i ) , self , true );
+   };
+  vars( f_Block , vars , false );
+  for( auto k : v_master_block )
+   vars( f_Block->get_nested_Block( k ) , vars , true );
+  for( auto x : v_x )
+   keep( *x );
+  for( auto & eta : *v_eta )
+   keep( eta );
+  };
+
  auto log_round = [ & ]( Index added , bool feasible , double excess ) {
-  if( feasible )
-   best_ub = std::min( best_ub , inc_value + std::max( excess , 0.0 ) );
+  if( feasible && ( inc_value + std::max( excess , 0.0 ) < best_ub ) ) {
+   best_ub = inc_value + std::max( excess , 0.0 );
+   keep_best();
+   }
   if( ! f_log )
    return;
   const auto prec = f_log->precision();
@@ -2832,6 +2890,53 @@ int BendersDecompositionSolver::solve_MILP_master( void )
   return( true );
   };
 
+ /* The master value is a lower bound and best_ub an upper one: when they
+  * are within dblRelAcc, the problem is solved, whether or not a cut is
+  * violated at the incumbent, which may be another optimum of the master
+  * where the model is not exact yet, and a master with an optimal face of
+  * more than one point can give such incumbents for many rounds. The
+  * solution goes back to that of best_ub, where the value functions are
+  * evaluated once more to leave there the y^k, and the epigraph Variable
+  * take their values, which is what recover_upper_bound() reads the cost
+  * of the design from. It is asked only in a round that adds cuts, one
+  * that adds none being the last one anyway [see finish]. Returns true if
+  * the loop has to stop. */
+
+ auto close_at_best = [ & ]( int & ret ) {
+  if( tr_on || ( best_ub == Inf< double >() ) ||
+      ( best_ub - f_value >
+	f_rel_acc * std::max( 1.0 , std::abs( f_value ) ) ) )
+   return( false );
+
+  for( auto & [ v , val ] : best_sol )
+   v->set_value( val );
+  evaluate_all();
+
+  double fs = 0;
+  for( Index k = 0 ; k < K ; ++k ) {
+   const int st = v_eval[ k ].status;
+   if( ( st != kOK ) && ( st != kLowPrecision ) ) {
+    ret = st;
+    return( true );
+    }
+   lowp |= ( st == kLowPrecision );
+   if( f_cut_type == eSingleCut )
+    fs += v_BF[ k ]->get_value();
+   else
+    (*v_eta)[ k ].set_value( v_BF[ k ]->get_value() );
+   }
+  if( f_cut_type == eSingleCut )
+   (*v_eta)[ 0 ].set_value( fs );
+  keep_best();
+  v_best_sol = std::move( best_sol );
+
+  f_solved = true;
+  f_ub = best_ub;
+  ret = ( status != kOK ) ? status : lowp ? int( kLowPrecision )
+                                          : int( kOK );
+  return( true );
+  };
+
  // a box left by a previous call, which has stopped with it, goes away
  if( ! v_trust->empty() )
   f_master->remove_dynamic_constraints( *v_trust ,
@@ -2943,8 +3048,12 @@ int BendersDecompositionSolver::solve_MILP_master( void )
      return( st );
     }
 
-   if( added && ( ! stalled ) )
+   if( added && ( ! stalled ) ) {
+    int ret;
+    if( close_at_best( ret ) )
+     return( ret );
     continue;
+    }
 
    /* The separation problems say that the incumbent is in the epigraph of
     * every value function, but they say it through multipliers that the
@@ -2993,8 +3102,12 @@ int BendersDecompositionSolver::solve_MILP_master( void )
    if( tr_on && tr_update( late , feasible , excess ) )
     continue;
 
-   if( late )
+   if( late ) {
+    int ret;
+    if( close_at_best( ret ) )
+     return( ret );
     continue;
+    }
 
    const int cl = finish( excess );
    return( ( status != kOK ) ? status : lowp ? int( kLowPrecision ) : cl );
@@ -3073,6 +3186,10 @@ int BendersDecompositionSolver::solve_MILP_master( void )
    const int cl = finish( excess );
    return( ( status != kOK ) ? status : lowp ? int( kLowPrecision ) : cl );
    }
+
+  int ret;
+  if( close_at_best( ret ) )
+   return( ret );
 
   /* The Pareto-optimal cuts come after the ordinary ones, and only when
    * those exist: a round that adds none is the last one, and the value
