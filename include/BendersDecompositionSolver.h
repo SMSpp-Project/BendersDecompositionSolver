@@ -769,7 +769,10 @@ class BendersDecompositionSolver : public CDASolver
   * decomposition reads. Since the MILP master is the problem times the
   * weight of the Objective of (B), get_dual_solution() divides the duals of
   * the rows of (B) by it, so that they are in the scale of get_lb() and
-  * get_ub(). */
+  * get_ub(). The constant of the linearization that a Solver above computes
+  * from the bound is get_lb(), hence there is no dual solution while it is
+  * not finite: + INF for an infeasible (B), - INF for a bundle-type master
+  * that knows no lower bound on the value functions [see dblSubLB]. */
 
  bool has_dual_solution( void ) override;
 

@@ -778,8 +778,11 @@ void BendersDecompositionSolver::get_var_solution( Configuration * solc )
 bool BendersDecompositionSolver::has_dual_solution( void )
 {
  // in both regimes, that of the Solver of the master, which in the MILP one
- // has it only if the master is continuous
- return( f_master_solver && f_master_solver->has_dual_solution() );
+ // has it only if the master is continuous; the linearization it gives a
+ // Solver above has the constant of the lower bound, which has to be finite,
+ // as that of an infeasible (B) or of a bundle-type master need not be
+ return( f_master_solver && std::isfinite( get_lb() ) &&
+         f_master_solver->has_dual_solution() );
 
  }  // end( BendersDecompositionSolver::has_dual_solution )
 
@@ -1993,6 +1996,7 @@ void BendersDecompositionSolver::build_phase_one( Index k ,
  LinearFunction::v_coeff_pair ocp;
  double oct = 0;
  bool nonlinear = false;
+ std::vector< ColVariable * > root_x;  // those of the Objective of the root
 
  // each Objective with its weight [see Block::set_objective_weight()],
  // the product of the weights from the replica down to its Block, that of
@@ -2001,9 +2005,12 @@ void BendersDecompositionSolver::build_phase_one( Index k ,
 							   double w ) {
   if( auto ob = dynamic_cast< FRealObjective * >( b->get_objective() ) ) {
    if( auto lf = dynamic_cast< LinearFunction * >( ob->get_function() ) ) {
-    for( auto & vp : lf->get_v_var() )
+    for( auto & vp : lf->get_v_var() ) {
      ocp.emplace_back( const_cast< ColVariable * >( vp.first ) ,
                        w * vp.second );
+     if( b == rep )
+      root_x.push_back( const_cast< ColVariable * >( vp.first ) );
+     }
     oct += w * lf->get_constant_term();
     }
    else
@@ -2080,9 +2087,18 @@ void BendersDecompositionSolver::build_phase_one( Index k ,
 
  /* The total weighted violation, which is what the phase one minimizes; for
   * the deepest cut the same sum is the l1 norm of the displacement, every
-  * pair costing one, hence the distance of ( x , eta ) from the epigraph. */
+  * pair costing one, hence the distance of ( x , eta ) from the epigraph.
+  * The Variable of the Objective of the root of the subproblem stay in it,
+  * in the same order, with a zero coefficient: a bundle-type Solver of the
+  * replica wants its linear part to list all the Variable its components
+  * are active in, as the Objective of a nested Benders form does [see
+  * TwoStageStochasticBlock::add_Benders_objective()], and a nested
+  * subproblem has its value functions active in them. */
 
  auto olf = new LinearFunction();
+ for( auto x : root_x )
+  if( olf->is_active( x ) == Inf< Index >() )
+   olf->add_variable( x , 0 , eNoMod );
  for( Index j = 0 ; j < sl->size() ; ++j )
   olf->add_variable( & (*sl)[ j ] , w[ j ] , eNoMod );
 

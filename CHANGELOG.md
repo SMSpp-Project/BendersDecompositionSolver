@@ -109,6 +109,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BlockSolverConfig` deleting the `Solver` would not undo
   (`AbstractBlock_BDS_test` checks it)
 
+- `has_dual_solution()` is false while `get_lb()` is not finite, as it is
+  for an infeasible (B) and for a bundle-type master of the convex regime
+  that knows no lower bound of the value functions: the `BendersBFunction`
+  of a nested Benders decomposition, whose constant is that bound, read the
+  dual solution all the same
+
+- the phase one of a subproblem (`int_BDSlv_FeasCut` 3) keeps in the
+  `Objective` of its replica the `Variable` of the `Objective` of the root
+  of the subproblem, with zero cost: the replica of a nested Benders form,
+  solved by a `BendersDecompositionSolver` whose master is a `BundleSolver`,
+  had an `Objective` with the slacks alone, and `BundleSolver::set_Block()`
+  threw "sparse Lambda mode requires f_lf to cover the full union of active
+  variables", since the value functions are active in the copies of the
+  stages above too; it happened as soon as a subproblem of a nested
+  Benders form was infeasible, which the coupling `u - z <= 0` of
+  `get_Benders_form()` never makes it
+
 - `reformulate()`, called by `set_Block()` and `compute()`, `lock()`s (B)
   while it generates its abstract representation, copies it and makes each
   subproblem the inner `Block` of its `BendersBFunction`, which changes the
