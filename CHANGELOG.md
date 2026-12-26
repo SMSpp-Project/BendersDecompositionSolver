@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `compute()` lends the identity to the value functions while it writes
+  the solution in the `Block` with `eRestoreBlock`, and gives it back, by
+  `Solver::LentId` rather than by a guard of its own
+
 - `BendersDecompositionSolver::set_log()` gives the log also to the
   `Solver` of the sub-`Block`s, those of the phase one and of the replica at
   the core point included, by `BendersBFunction::set_inner_log()` of SMS++,

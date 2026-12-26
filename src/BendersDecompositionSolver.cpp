@@ -605,17 +605,7 @@ int BendersDecompositionSolver::compute( bool changedvars )
   // owned; they get theirs back on every way out of there
   const bool solved = f_solved;
   if( solved ) {
-   struct Lend {
-    std::vector< BendersBFunction * > & bfs;
-    ~Lend() {
-     for( auto bf : bfs )
-      if( bf )
-       bf->set_id();
-     }
-    } lend{ v_BF };
-   for( auto bf : v_BF )
-    if( bf )
-     bf->set_id( f_id );
+   Solver::LentId lent( v_BF , f_id );
    get_var_solution();
    }
   dismantle();
