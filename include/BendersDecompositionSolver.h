@@ -1306,6 +1306,9 @@ class BendersDecompositionSolver : public CDASolver
  std::vector< Index > v_sub;
 
  /// the epigraph Variable of the MILP master, one per cut family
+ /** Deleted by this Solver after the value functions of the phase one,
+  * which are on them, and not by the master. */
+
  std::vector< ColVariable > * v_eta{};
 
  /// the Benders cuts of the MILP master
@@ -1323,6 +1326,13 @@ class BendersDecompositionSolver : public CDASolver
 
  /// the replicas the phase-one value functions are built on
  std::vector< Block * > v_phase1;
+
+ /// the Objective made for a replica of the phase one that had none
+ /** A replica does not delete an Objective given to it [see
+  * Block::set_objective()]: these are deleted after the replicas [see
+  * build_phase_one()]. */
+
+ std::vector< std::unique_ptr< Objective > > v_phase1_obj;
 
  /// the value functions at the core point, in the convex regime
  /** One per subproblem, empty unless int_BDSlv_Pareto says #ePapadakos and

@@ -97,6 +97,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `dismantle()` deletes the `Objective` of the value-function sub-`Block`
+  of the convex master, and with it the `BendersBFunction`, the
+  `Objective` and the epigraph `Variable` of the MILP master, and the
+  `Objective` made for a replica of the phase one that had none, and the
+  masters and the replicas are told to delete the lists of the cuts and of
+  the rows of the trust region, the slacks and the epigraph row: an
+  `AbstractBlock` deletes neither the `Objective` given to it nor a
+  container it has not been told how to dispose of, and all of them were
+  leaked
+
 - `compute()` holds the mutex of the `Solver` by a `std::unique_lock`, and
   `lock()`s (B) by a `BlockLock`, unless its identity owns it already, as
   `Block.h` asks of a `Solver` that changes its `Block`, while the changes

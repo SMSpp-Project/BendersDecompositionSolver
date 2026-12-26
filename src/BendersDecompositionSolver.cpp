@@ -386,19 +386,28 @@ void BendersDecompositionSolver::dismantle( void )
    sub->set_f_Block( f_Block );
    }
 
+ /* The Objective of a value-function sub-Block, made in
+  * build_convex_master(), is not deleted by the sub-Block, an AbstractBlock
+  * deleting no Objective given to it [see Block::set_objective()]: it is
+  * deleted here, once the sub-Block has clear()-ed it, and it deletes the
+  * BendersBFunction it carries [see FRealObjective::set_function()]. */
+
+ std::vector< Objective * > wobj;
+ wobj.reserve( v_wrap.size() );
+ for( auto wrap : v_wrap )
+  wobj.push_back( wrap->get_objective() );
+
  if( f_mirror ) {
   /* The master is the copy of (B), which owns the copies of the subproblems
-   * and the value-function sub-Block, and through their Objective the
-   * BendersBFunction: deleting it disposes of all of them. */
+   * and the value-function sub-Block: deleting it disposes of them. */
 
   delete f_mirror;
   f_mirror = nullptr;
   v_wrap.clear();
   }
  else if( f_master == f_Block ) {
-  /* The value-function sub-Block have been added to (B), and each of them
-   * owns, through its Objective, the BendersBFunction it carries: deleting
-   * them is deleting those, and (B) is left with the sub-Block it had. */
+  /* The value-function sub-Block have been added to (B): deleting them
+   * leaves (B) with the sub-Block it had. */
 
   auto & nested = f_master->access_nested_Blocks();
   for( auto wrap : v_wrap )
@@ -412,9 +421,12 @@ void BendersDecompositionSolver::dismantle( void )
   }
  else {
   /* The master is this Solver's own, and so are the BendersBFunction, which
-   * nothing else refers to: deleting the master disposes of the epigraph
-   * Variable, of the cuts and of the Objective they enter, and (B) has to be
-   * un-grafted from it first, or it would be deleted with it.
+   * nothing else refers to: deleting the master disposes of the lists of the
+   * cuts and of the rows of the trust region, which it has been told how to
+   * dispose of [see build_MILP_master()], while its Objective is deleted
+   * here and the epigraph Variable below, after the replicas of the phase
+   * one, whose value functions are on them; (B) has to be un-grafted from
+   * it first, or it would be deleted with it.
    *
    * The cuts are Constraint over the x, which are Variable of (B) and
    * survive the master: each of them is emptied here, which is what takes it
@@ -457,19 +469,30 @@ void BendersDecompositionSolver::dismantle( void )
    if( father && father->anyone_there() )
     f_Block->anyone_there( true );
    }
+  const auto mobj = f_master->get_objective();
   delete f_master;
-  v_eta = nullptr;
+  delete mobj;
   v_cuts = nullptr;
   v_trust = nullptr;
   }
 
+ for( auto obj : wobj )
+  delete obj;
+
  /* The phase-one replicas are this Solver's own, and each of them is owned by
-  * the BendersBFunction that took it in: deleting those disposes of both. */
+  * the BendersBFunction that took it in: deleting those disposes of both,
+  * and the Objective made for a replica that had none goes after it [see
+  * build_phase_one()]. */
 
  for( auto bf : v_BF1 )
   delete bf;
 
  v_BF1.clear();
+ v_phase1_obj.clear();
+
+ // the epigraph Variable, after the value functions of the phase one
+ delete v_eta;
+ v_eta = nullptr;
 
  // the replicas at the core point too, before the Variable they are on
  for( auto bf : v_BFP )
@@ -1767,7 +1790,11 @@ void BendersDecompositionSolver::build_phase_one( Index k ,
  for( auto & s : *sl )
   s.is_positive( true , eNoMod );
 
+ // the replica disposes of the containers made here, as an AbstractBlock
+ // deletes only those it is told how to [see BaseGroup::set_storage_deleter()]
  rep->add_static_variable( *sl , deepest ? "d" : "s" );
+ rep->get_static_variable_groups().back()->set_storage_deleter(
+					     [ sl ]( void ) { delete sl; } );
 
  BendersBFunction::ConstraintVector cns;
  BendersBFunction::MultiVector A1;
@@ -1931,6 +1958,8 @@ void BendersDecompositionSolver::build_phase_one( Index k ,
     s0 = & s0v->front();
     s0->is_positive( true , eNoMod );
     rep->add_static_variable( *s0v , "s0" );
+    rep->get_static_variable_groups().back()->set_storage_deleter(
+					   [ s0v ]( void ) { delete s0v; } );
 
     cp.emplace_back( s0 , -1 );   // the slack helps the <= side
     }
@@ -1941,6 +1970,8 @@ void BendersDecompositionSolver::build_phase_one( Index k ,
   epi->set_lhs( - Inf< double >() , eNoMod );
   epi->set_rhs( 0 , eNoMod );     // the mapping writes eta - c_0 here
   rep->add_static_constraint( *epiv , "epi" );
+  rep->get_static_constraint_groups().back()->set_storage_deleter(
+					 [ epiv ]( void ) { delete epiv; } );
 
   for( auto & row : A1 )   // the coupling rows do not see eta
    row.push_back( 0 );
@@ -1968,7 +1999,7 @@ void BendersDecompositionSolver::build_phase_one( Index k ,
  /* The Objective the copy took from the subproblem is the copy's own, which
   * deletes it [see AbstractBlock::mirror()]: it is given the new Function,
   * the old one going. Only a copy that could not take it gets one made
-  * here, which outlives the copy. */
+  * here, which outlives the copy and is deleted in dismantle(). */
 
  if( auto obj = dynamic_cast< FRealObjective * >( rep->get_objective() ) ) {
   obj->set_function( olf , eNoMod , true );
@@ -1978,6 +2009,7 @@ void BendersDecompositionSolver::build_phase_one( Index k ,
   auto nobj = new FRealObjective( rep , olf );
   nobj->set_sense( Objective::eMin , eNoMod );
   rep->set_objective( nobj , eNoMod );
+  v_phase1_obj.emplace_back( nobj );
   }
 
  // the x the master Solver moves, as those of the value function
@@ -2109,12 +2141,21 @@ void BendersDecompositionSolver::build_MILP_master( void )
  obj->set_sense( Objective::eMin , eNoMod );
  f_master->set_objective( obj , eNoMod );
 
- v_cuts = new std::list< FRowConstraint >;
- f_master->add_dynamic_constraint( *v_cuts , "cuts" );
+ // the master disposes of the two lists, as an AbstractBlock deletes only
+ // the containers it is told how to [see BaseGroup::set_storage_deleter()];
+ // its Objective and the epigraph Variable are deleted in dismantle()
+ auto cuts = new std::list< FRowConstraint >;
+ v_cuts = cuts;
+ f_master->add_dynamic_constraint( *cuts , "cuts" );
+ f_master->get_dynamic_constraint_groups().back()->set_storage_deleter(
+					   [ cuts ]( void ) { delete cuts; } );
 
  // the trust region, if any, is filled at the start of each cut loop
- v_trust = new std::list< FRowConstraint >;
- f_master->add_dynamic_constraint( *v_trust , "trust" );
+ auto trust = new std::list< FRowConstraint >;
+ v_trust = trust;
+ f_master->add_dynamic_constraint( *trust , "trust" );
+ f_master->get_dynamic_constraint_groups().back()->set_storage_deleter(
+					 [ trust ]( void ) { delete trust; } );
 
  }  // end( BendersDecompositionSolver::build_MILP_master )
 
