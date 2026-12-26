@@ -1044,9 +1044,14 @@ class BendersDecompositionSolver : public CDASolver
   * rows change, so that whoever reads the Block tree under a lock never
   * finds a half-changed father; it is given back before the Solver of the
   * subproblems, which lock them in turn, are attached. Returns false, having
-  * done nothing, if (B) cannot be locked. */
+  * done nothing, if (B) cannot be locked. An exception leaves (B) as it was
+  * before, whatever had been done being dismantled [see dismantle()]. */
 
  bool reformulate( void );
+
+ /// the body of reformulate(), with (B) locked by \p lck
+
+ void guts_of_reformulate( BlockLock & lck );
 
  /// sort v_x and v_mx as the LinearFunction of the Objective of f_mirror
  /// lists the x, those it does not have last [see BundleSolver::set_Block()]
@@ -1379,6 +1384,11 @@ class BendersDecompositionSolver : public CDASolver
  /// which are put back as they were [see dismantle()]: the opposite of the
  /// mapping divided by the weight of the x would be lost with a weight 0
  std::vector< std::vector< LinearFunction::v_coeff_pair > > v_coeff0;
+
+ /// the coupling Constraint of each subproblem, those of its
+ /// BendersBFunction, which dismantle() reads where the BendersBFunction is
+ /// not there, as when an exception has come before it was made
+ std::vector< BendersBFunction::ConstraintVector > v_cns0;
 
  /// the core point the Pareto-optimal cuts are generated at, in master order
  std::vector< double > v_core;

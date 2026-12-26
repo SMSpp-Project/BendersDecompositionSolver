@@ -97,6 +97,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `reformulate()`, hence `set_Block()`, dismantles what it has done when an
+  exception comes in the middle (e.g., a subproblem with no sense refused
+  once the earlier ones are in their `BendersBFunction`, a `Solver` of a
+  subproblem that refuses it, the master that cannot be made): the
+  subproblems get back their x and their father, the `Solver` attached to
+  them are detached and deleted, the value functions and the master made so
+  far are deleted, and `set_Block()` leaves the `Solver` without a `Block`,
+  deletable; before, (B) kept its rows without the x and the subproblems
+  under a `BendersBFunction` that was leaked, which a
+  `BlockSolverConfig` deleting the `Solver` would not undo
+  (`AbstractBlock_BDS_test` checks it)
+
 - `reformulate()`, called by `set_Block()` and `compute()`, `lock()`s (B)
   while it generates its abstract representation, copies it and makes each
   subproblem the inner `Block` of its `BendersBFunction`, which changes the

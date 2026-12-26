@@ -301,8 +301,20 @@ void BendersDecompositionSolver::set_Block( Block * block )
   * wanted unless (B) has to be a problem of its own in between two calls to
   * compute() [see block_handling_type]. */
 
- if( block && ( f_restore == eKeepReformulation ) && ( ! reformulate() ) ) {
-  // nothing has been done, and the Solver is left without a Block
+ if( ! ( block && ( f_restore == eKeepReformulation ) ) )
+  return;
+
+ // either way nothing is left done, and the Solver is left without a Block
+ bool done;
+ try {
+  done = reformulate();
+  }
+ catch( ... ) {
+  CDASolver::set_Block( nullptr );
+  throw;
+  }
+
+ if( ! done ) {
   CDASolver::set_Block( nullptr );
   throw( std::runtime_error( "BendersDecompositionSolver::set_Block: "
                              "unable to lock the Block" ) );
@@ -346,10 +358,14 @@ void BendersDecompositionSolver::dismantle( void )
 
  for( Index k = 0 ; k < v_BF.size() ; ++k ) {
   auto bf = v_BF[ k ];
-  if( ( ! bf ) || ( k >= v_sides0.size() ) )
+  if( k >= v_sides0.size() )
    continue;
 
-  const auto & cns = bf->get_constraints();
+  // without its BendersBFunction, as when an exception has come in between
+  // [see reformulate()], the Constraint are those the x were taken out of
+  if( ( ! bf ) && ( k >= v_cns0.size() ) )
+   continue;
+  const auto & cns = bf ? bf->get_constraints() : v_cns0[ k ];
   const auto & sd0 = v_sides0[ k ];
   const auto & cf0 = v_coeff0[ k ];
 
@@ -377,6 +393,7 @@ void BendersDecompositionSolver::dismantle( void )
 
  v_sides0.clear();
  v_coeff0.clear();
+ v_cns0.clear();
 
  /* Each subproblem is owned by (B), which still has it among its sub-Block:
   * the BendersBFunction has to let go of it, or it would be deleted twice.
@@ -403,7 +420,13 @@ void BendersDecompositionSolver::dismantle( void )
 
  if( f_mirror ) {
   /* The master is the copy of (B), which owns the copies of the subproblems
-   * and the value-function sub-Block: deleting it disposes of them. */
+   * and the value-function sub-Block: deleting it disposes of them. A
+   * BendersBFunction that is not yet in a value-function sub-Block, as when
+   * an exception has come in between [see reformulate()], is deleted here,
+   * those sub-Block being made in the order of v_BF. */
+
+  for( Index k = v_wrap.size() ; k < v_BF.size() ; ++k )
+   delete v_BF[ k ];
 
   delete f_mirror;
   f_mirror = nullptr;
@@ -464,18 +487,22 @@ void BendersDecompositionSolver::dismantle( void )
    * father in between two compute() and takes it to the master again
    * afterwards, has it, and (B) only gets the listener of that father. */
 
-  f_master->access_nested_Blocks().clear();
-  if( f_Block ) {
-   BlockLock lck( f_Block , f_id );
-   if( f_Block->get_f_Block() == f_master )
-    f_Block->set_f_Block( f_Block_father );
-   const auto father = f_Block->get_f_Block();
-   if( father && father->anyone_there() )
-    f_Block->anyone_there( true );
+  // there is no master if an exception has come before it was made [see
+  // reformulate()]
+  if( f_master ) {
+   f_master->access_nested_Blocks().clear();
+   if( f_Block ) {
+    BlockLock lck( f_Block , f_id );
+    if( f_Block->get_f_Block() == f_master )
+     f_Block->set_f_Block( f_Block_father );
+    const auto father = f_Block->get_f_Block();
+    if( father && father->anyone_there() )
+     f_Block->anyone_there( true );
+    }
+   const auto mobj = f_master->get_objective();
+   delete f_master;
+   delete mobj;
    }
-  const auto mobj = f_master->get_objective();
-  delete f_master;
-  delete mobj;
   v_cuts = nullptr;
   v_trust = nullptr;
   }
@@ -1193,6 +1220,32 @@ bool BendersDecompositionSolver::reformulate( void )
  if( ! lck )
   return( false );
 
+ /* An exception leaves whatever has been done so far to be undone as the
+  * whole reformulation is [see dismantle()], (B) given back first: the
+  * subproblems get their x and their father back, the Solver attached to
+  * them are detached and deleted, and the value functions and the master
+  * made so far are deleted. */
+
+ try {
+  guts_of_reformulate( lck );
+  }
+ catch( ... ) {
+  lck.unlock();
+  f_reformulated = true;
+  dismantle();
+  throw;
+  }
+
+ return( true );
+
+ }  // end( BendersDecompositionSolver::reformulate )
+
+/*--------------------------------------------------------------------------*/
+
+void BendersDecompositionSolver::guts_of_reformulate( BlockLock & lck )
+{
+ static const std::string _prfx = "BendersDecompositionSolver::reformulate: ";
+
  // the abstract representation, which no other Solver may have asked for
  f_Block->generate_abstract_variables();
  f_Block->generate_abstract_constraints();
@@ -1311,6 +1364,7 @@ bool BendersDecompositionSolver::reformulate( void )
  v_BF.assign( NS , nullptr );
  v_sides0.assign( NS , {} );
  v_coeff0.assign( NS , {} );
+ v_cns0.assign( NS , {} );
 
  // the replica is the separation problem of the unified cut, too
  const bool p1 = ( f_feas_cut == ePhaseOne ) || ( f_unified != eNoUnified );
@@ -1412,12 +1466,21 @@ bool BendersDecompositionSolver::reformulate( void )
 
   std::vector< std::vector< std::pair< Block * , Solver * > > >
    attached( subs.size() );
-  parallel_for( subs.size() , max_thread( f_max_thread ) ,
-                [ & ]( std::size_t k ) {
-                 apply_BSCfg( subs[ k ] , *cfgs[ k ] , attached[ k ] ); } );
-
-  for( auto & a : attached )
-   v_sub_solvers.insert( v_sub_solvers.end() , a.begin() , a.end() );
+  // recorded also if any of them throws, for dismantle() to detach them
+  auto record = [ & ]( void ) {
+   for( auto & a : attached )
+    v_sub_solvers.insert( v_sub_solvers.end() , a.begin() , a.end() );
+   };
+  try {
+   parallel_for( subs.size() , max_thread( f_max_thread ) ,
+                 [ & ]( std::size_t k ) {
+                  apply_BSCfg( subs[ k ] , *cfgs[ k ] , attached[ k ] ); } );
+   }
+  catch( ... ) {
+   record();
+   throw;
+   }
+  record();
   }
 
  // assemble the master- - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -1441,9 +1504,8 @@ bool BendersDecompositionSolver::reformulate( void )
 
  f_sub_changed = false;
  f_reformulated = true;
- return( true );
 
- }  // end( BendersDecompositionSolver::reformulate )
+ }  // end( BendersDecompositionSolver::guts_of_reformulate )
 
 /*--------------------------------------------------------------------------*/
 
@@ -1588,6 +1650,8 @@ void BendersDecompositionSolver::build_BendersBFunction( Index k )
  sd0.clear();
  auto & cf0 = v_coeff0[ k ];
  cf0.clear();
+ auto & cn0 = v_cns0[ k ];
+ cn0.clear();
 
  auto scan = [ & ]( FRowConstraint & con ) {
   const Index pos = scanned++;
@@ -1628,6 +1692,7 @@ void BendersDecompositionSolver::build_BendersBFunction( Index k )
   b.push_back( lhs ? con.get_lhs() : con.get_rhs() );
   sd0.emplace_back( con.get_lhs() , con.get_rhs() );
   cf0.push_back( std::move( removed ) );
+  cn0.push_back( & con );
   cns.push_back( & con );
   cpl.push_back( pos );
   sides.push_back( ( lhs && rhs ) ? BendersBFunction::eBoth
@@ -3417,17 +3482,34 @@ void BendersDecompositionSolver::apply_BSCfg( Block * block ,
 {
  auto cfg = Configuration::deserialize( fn );
 
- // applies bsc to blk, recording the Solver it attaches
+ // applies bsc to blk, recording the Solver it attaches, also those
+ // attached before an exception, which dismantle() then detaches
  auto attach = [ & ]( BlockSolverConfig * bsc , Block * blk ) {
   const auto before = blk->get_registered_solvers();
-  bsc->apply( blk );
-  for( auto slv : blk->get_registered_solvers() )
-   if( std::find( before.begin() , before.end() , slv ) == before.end() )
-    attached.emplace_back( blk , slv );
+  auto record = [ & ]( void ) {
+   for( auto slv : blk->get_registered_solvers() )
+    if( std::find( before.begin() , before.end() , slv ) == before.end() )
+     attached.emplace_back( blk , slv );
+   };
+  try {
+   bsc->apply( blk );
+   }
+  catch( ... ) {
+   record();
+   throw;
+   }
+  record();
   };
 
  if( auto bsc = dynamic_cast< BlockSolverConfig * >( cfg ) ) {
-  attach( bsc , block );
+  try {
+   attach( bsc , block );
+   }
+  catch( ... ) {
+   bsc->clear();
+   delete bsc;
+   throw;
+   }
   bsc->clear();
   delete bsc;
   return;
@@ -3447,12 +3529,18 @@ void BendersDecompositionSolver::apply_BSCfg( Block * block ,
                                 "map of them" ) );
   }
 
- for_each_by_classname( block , meta->f_value ,
-                        [ & ]( Block * blk , Configuration * c ) {
-                         if( auto bsc =
-                             dynamic_cast< BlockSolverConfig * >( c ) )
-                          attach( bsc , blk );
-                         } );
+ try {
+  for_each_by_classname( block , meta->f_value ,
+                         [ & ]( Block * blk , Configuration * c ) {
+                          if( auto bsc =
+                              dynamic_cast< BlockSolverConfig * >( c ) )
+                           attach( bsc , blk );
+                          } );
+  }
+ catch( ... ) {
+  delete meta;
+  throw;
+  }
 
  delete meta;
 
