@@ -40,17 +40,11 @@
 
 #include <cmath>
 
-#include <exception>
-
 #include <functional>
 
 #include <iomanip>
 
 #include <mutex>
-
-#include <system_error>
-
-#include <thread>
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- NAMESPACE & USING -----------------------------*/
@@ -202,63 +196,6 @@ class MILPMaster : public AbstractBlock
  };
 
 }  // end( unnamed namespace )
-
-/*--------------------------------------------------------------------------*/
-/*------------------------------- FUNCTIONS --------------------------------*/
-/*--------------------------------------------------------------------------*/
-
-// calls one( k ) for each k in [ 0 , K ), in at most nt threads (this one
-// among them), each k taken by the first thread that is free; the first
-// exception thrown stops the others at their next k and is thrown again here;
-// the threads that cannot be created (std::system_error) are left out, and
-// those that have been, this one included, do all the k
-
-static void parallel_for( std::size_t K , int nt ,
-			  const std::function< void( std::size_t ) > & one )
-{
- nt = int( std::min( std::size_t( std::max( nt , 1 ) ) , K ) );
- if( nt <= 1 ) {
-  for( std::size_t k = 0 ; k < K ; ++k )
-   one( k );
-  return;
-  }
-
- std::atomic< std::size_t > next( 0 );
- std::exception_ptr error;
- std::mutex error_mutex;
-
- auto worker = [ & ]( void ) {
-  for( ; ; ) {
-   const std::size_t k = next++;
-   if( k >= K )
-    return;
-   try {
-    one( k );
-    }
-   catch( ... ) {
-    std::lock_guard< std::mutex > guard( error_mutex );
-    if( ! error )
-     error = std::current_exception();
-    next = K;  // the others stop at their next k
-    return;
-    }
-   }
-  };
-
- std::vector< std::thread > pool;
- pool.reserve( nt - 1 );
- try {
-  for( int t = 1 ; t < nt ; ++t )
-   pool.emplace_back( worker );
-  }
- catch( const std::system_error & ) {}  // fewer threads, the same work
- worker();
- for( auto & th : pool )
-  th.join();
-
- if( error )
-  std::rethrow_exception( error );
- }
 
 /*--------------------------------------------------------------------------*/
 /*--------------- CONSTRUCTING AND DESTRUCTING -----------------------------*/
@@ -1440,9 +1377,9 @@ void BendersDecompositionSolver::guts_of_reformulate( BlockLock & lck )
   * heterogeneous subproblems can be dealt with. Giving a subproblem its
   * Solver (which loads the subproblem into it) touches nothing but its own
   * sub-Block, as evaluating it does [see compute()], so that the
-  * subproblems get their Solver in f_max_thread threads; the Solver are
-  * then recorded in the order of the subproblems. The replicas of the
-  * phase one get theirs from strPhaseOneBSC, if given. */
+  * subproblems get their Solver in parallel [see Solver::executor()]; the
+  * Solver are then recorded in the order of the subproblems. The replicas
+  * of the phase one get theirs from strPhaseOneBSC, if given. */
 
  const std::string & p1cfg = f_PhaseOneBSC.empty() ? f_Bsub_BSCfg
                                                     : f_PhaseOneBSC;
@@ -1475,9 +1412,8 @@ void BendersDecompositionSolver::guts_of_reformulate( BlockLock & lck )
     v_sub_solvers.insert( v_sub_solvers.end() , a.begin() , a.end() );
    };
   try {
-   parallel_for( subs.size() , max_thread( f_max_thread ) ,
-                 [ & ]( std::size_t k ) {
-                  apply_BSCfg( subs[ k ] , *cfgs[ k ] , attached[ k ] ); } );
+   executor().parallel_for( subs.size() , [ & ]( std::size_t k ) {
+    apply_BSCfg( subs[ k ] , *cfgs[ k ] , attached[ k ] ); } );
    }
   catch( ... ) {
    record();
@@ -2683,7 +2619,7 @@ int BendersDecompositionSolver::solve_MILP_master( void )
   * evaluation of one touches nothing but its own sub-Block, its Solver and
   * its BendersBFunction: the Modification that write the point into the
   * sub-Block stop at the BendersBFunction, which ignores them, and the x are
-  * only read. Hence the K evaluations can run in f_max_thread threads, each
+  * only read. Hence the K evaluations can run in parallel, each
   * writing into its own slot of v_eval, and the cuts are then added one by
   * one in the order of k, so that the master sees exactly what it sees when
   * they are evaluated one after the other. */
@@ -2699,11 +2635,10 @@ int BendersDecompositionSolver::solve_MILP_master( void )
  std::vector< Evaluation > v_eval( K );
 
  auto evaluate_all = [ & ]( void ) {
-  parallel_for( K , max_thread( f_max_thread ) , [ & ]( std::size_t k ) {
-                 auto & e = v_eval[ k ];
-                 e.g.assign( nx , 0 );
-                 e.status = get_cut( k , e.g , e.alpha , e.diagonal ,
-                                     e.cut ); } );
+  executor().parallel_for( K , [ & ]( std::size_t k ) {
+   auto & e = v_eval[ k ];
+   e.g.assign( nx , 0 );
+   e.status = get_cut( k , e.g , e.alpha , e.diagonal , e.cut ); } );
   };
 
  /* The Pareto-optimal cuts of Papadakos: the very same evaluation, but at the
@@ -3326,7 +3261,7 @@ int BendersDecompositionSolver::recover_upper_bound( void )
 
  /* Solving a subproblem at the design touches nothing but its own sub-Block,
   * its Solver and its BendersBFunction, as evaluating it does in a round
-  * [see compute()], hence the K recoveries run in f_max_thread threads. Each
+  * [see compute()], hence the K recoveries run in parallel. Each
   * has a BlockSolverConfig of its own, whose Solver come after those of the
   * subproblem, which are not touched, and are detached by the same
   * BlockSolverConfig once cleared; the values are then summed in the order
@@ -3337,7 +3272,7 @@ int BendersDecompositionSolver::recover_upper_bound( void )
  std::vector< double > v_val( K , 0 );
  std::atomic< bool > failed( false );
 
- parallel_for( K , max_thread( f_max_thread ) , [ & ]( std::size_t k ) {
+ executor().parallel_for( K , [ & ]( std::size_t k ) {
   if( failed )
    return;
   auto bf = v_BF[ k ];

@@ -1007,10 +1007,14 @@ class BendersDecompositionSolver : public CDASolver
  /// set an int parameter
  /** Besides its own ones, BendersDecompositionSolver listens to intMaxThread
   * of ThinComputeInterface: the number of threads evaluating the
-  * subproblems of a round in the MILP regime, and solving them at the design
-  * in the recovery of both regimes [see strRecoveryBSC], 1 (default) doing
-  * it one after the other and 0 with one thread per core [see
-  * ThinComputeInterface::max_thread()]. */
+  * subproblems of a round in the MILP regime, giving them their Solver, and
+  * solving them at the design in the recovery of both regimes [see
+  * strRecoveryBSC], 1 (default) doing it one after the other and 0 with one
+  * thread per core [see ThinComputeInterface::max_thread()]. The threads
+  * come from the Executor of the Solver [see Solver::executor()]: below the
+  * Executor of a caller, intMaxThread bounds the share taken from it, and 0
+  * takes it whole; the Solver of the subproblems that run in parallel find
+  * as their own the Executor of the call, and take their share of it. */
 
  void set_par( idx_type par , int value ) override;
 

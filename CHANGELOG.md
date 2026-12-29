@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the parallel parts (the Solver given to the subproblems, the evaluations
+  of a round in the MILP regime, the recovery) run on the `Executor` of the
+  Solver [see `Solver::executor()`], rather than on threads of their own:
+  below the `Executor` of a caller, `intMaxThread` bounds the share taken
+  from it, and the Solver of the subproblems take their share of it
+
 - `compute()` lends the identity to the value functions while it writes
   the solution in the `Block` with `eRestoreBlock`, and gives it back, by
   `Solver::LentId` rather than by a guard of its own
